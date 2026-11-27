@@ -1,4 +1,4 @@
-const CACHE_NAME = "auralearn-v32-cache-v17";
+const CACHE_NAME = "auralearn-v32-cache-v18";
 const FILES = ["./", "./index.html", "./style1.css", "./auralearn-prompt1.js", "./ui-translations1.js", "./app1.js", "./manifest1.json", "./AuraLearn-logo1.png", "./auralearn-logo-1801.png", "./auralearn-logo-1921.png", "./auralearn-logo-5121.png"];
 
 self.addEventListener("install", (event) => {
@@ -17,10 +17,6 @@ self.addEventListener("activate", (event) => {
       ))
     ])
   );
-});
-
-self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
 });
 
 self.addEventListener("fetch", (event) => {

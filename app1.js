@@ -1969,24 +1969,26 @@ window.addEventListener("appinstalled", () => {
     button.hidden = true;
   });
 });
-const promptAppInstall = async () => {
+const promptAppInstall = async (targetPlatform = getInstallPlatform()) => {
+  const isHttpSecureContext = window.location.protocol === "https:" ||
+    (window.location.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname));
+  if (!isHttpSecureContext) {
+    window.alert("Installation requires a deployed HTTPS AuraLearn website. Opening a local HTML file is not installable.");
+    return;
+  }
+
   if (!deferredPrompt) {
-    const platform = getInstallPlatform();
-    const isSecureContext = window.isSecureContext || window.location.protocol === "https:";
-    if (!isSecureContext) {
-      window.alert("App installation requires HTTPS or localhost. Open https://squadcore-dev.github.io/AuraLearn/ and try again.");
+    if (targetPlatform === "ios") {
+      window.alert("On iPhone or iPad:\n1. Open AuraLearn in Safari.\n2. Tap Share.\n3. Choose “Add to Home Screen.”\n4. Tap Add.");
       return;
     }
-    if (platform === "ios") {
-      window.alert("On iPhone or iPad: open AuraLearn in Safari, tap Share, then choose “Add to Home Screen.”");
+    if (targetPlatform === "android") {
+      window.alert("On Android, open AuraLearn in Chrome, open the browser menu, and choose “Install app” or “Add to Home screen.” A signed APK is not currently available.");
       return;
     }
-    if (platform === "android") {
-      window.alert("On Android: open AuraLearn in Chrome, tap the browser menu, then choose “Install app” or “Add to Home screen.”");
-      return;
-    }
-    if (platform === "windows") {
-      window.alert("On Windows: open AuraLearn in Microsoft Edge or Chrome, open the browser menu, then choose “Apps” → “Install AuraLearn.”");
+    if (targetPlatform === "windows") {
+      window.alert("On Windows, open AuraLearn in Microsoft Edge or Chrome, open the browser menu, and choose “Apps” → “Install AuraLearn.” An EXE/MSI installer is not currently available.");
       return;
     }
     window.alert(t("installInstructions"));
@@ -2011,7 +2013,11 @@ const promptAppInstall = async () => {
   }
 };
 installButtons.forEach((button) => {
-  button.addEventListener("click", promptAppInstall);
+  button.addEventListener("click", () => promptAppInstall());
+});
+
+document.querySelectorAll(".platform-install-action").forEach((button) => {
+  button.addEventListener("click", () => promptAppInstall(button.dataset.platform));
 });
 
 function renderAll() {

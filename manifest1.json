@@ -5,9 +5,11 @@
   "id": "./",
   "start_url": "./index.html",
   "scope": "./",
+  "display_override": ["standalone", "minimal-ui"],
   "display": "standalone",
   "background_color": "#0b1020",
   "theme_color": "#0b1020",
+  "categories": ["education", "productivity"],
   "icons": [
     {
       "src": "./auralearn-logo-1921.png",

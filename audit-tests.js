@@ -147,12 +147,14 @@ async function runTests(frame) {
       throw error;
     });
   } finally {
-    try {
-      await app.cleanupTestEnvironment();
-    } catch (error) {
-      await test("Cleanup safety", () => {
-        throw error;
-      });
+    if (app.AURALEARN_TEST_MODE === true && typeof app.cleanupTestEnvironment === "function") {
+      try {
+        await app.cleanupTestEnvironment();
+      } catch (error) {
+        await test("Cleanup safety", () => {
+          throw error;
+        });
+      }
     }
   }
 
@@ -190,8 +192,27 @@ async function runTests(frame) {
 }
 
 const frame = document.getElementById("app");
-if (frame.contentDocument && frame.contentDocument.readyState === "complete") {
+
+function runTestsWhenReady() {
+  const app = frame.contentWindow;
+  const appDocument = frame.contentDocument;
+  if (
+    !appDocument ||
+    appDocument.readyState !== "complete" ||
+    app.location.href !== frame.src
+  ) {
+    frame.addEventListener("load", runTestsWhenReady, { once: true });
+    return;
+  }
   runTests(frame);
+}
+
+if (
+  frame.contentDocument &&
+  frame.contentDocument.readyState === "complete" &&
+  frame.contentWindow.location.href === frame.src
+) {
+  runTestsWhenReady();
 } else {
-  frame.addEventListener("load", () => runTests(frame), { once: true });
+  frame.addEventListener("load", runTestsWhenReady, { once: true });
 }

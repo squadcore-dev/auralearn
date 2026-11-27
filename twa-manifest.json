@@ -13,10 +13,6 @@
   "startUrl": "/AuraLearn/",
   "iconUrl": "https://squadcore-dev.github.io/AuraLearn/auralearn-logo-5121.png",
   "splashScreenFadeOutDuration": 300,
-  "signingKey": {
-    "path": "./android-keystore.jks",
-    "alias": "auralearn"
-  },
   "appVersionName": "3.2.0",
   "appVersionCode": 32,
   "shortcuts": []

@@ -1109,6 +1109,57 @@ body {
   padding: 1.1rem;
 }
 
+.install-section {
+  margin-top: 0.9rem;
+}
+
+.platform-install-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+}
+
+.platform-install-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(8, 14, 29, 0.56);
+}
+
+.platform-install-card h4 {
+  font-size: 0.95rem;
+}
+
+.platform-install-card p,
+.platform-install-card small,
+.install-data-note {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.platform-install-card button {
+  margin-top: auto;
+  min-height: 42px;
+}
+
+.platform-label {
+  color: var(--gold);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.install-data-note {
+  margin-top: 0.85rem;
+}
+
 .card-heading {
   display: flex;
   align-items: center;
@@ -1189,6 +1240,11 @@ body {
   align-items: center;
   gap: 0.75rem;
   margin: 1.2rem 0;
+}
+
+.next-lesson > div:last-child {
+  flex: 1;
+  min-width: 0;
 }
 
 .lesson-icon {
@@ -1588,14 +1644,13 @@ html[dir="rtl"] .topbar-right {
   .workspace {
     padding: 1.3rem 1rem 2rem;
   }
+
+  .platform-install-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 640px) {
-  .next-lesson > div:last-child {
-    flex: 1;
-    min-width: 0;
-  }
-
   .next-lesson strong {
     max-width: 100%;
   }
@@ -1698,6 +1753,10 @@ html[dir="rtl"] .topbar-right {
   body {
     max-width: 100%;
     overflow-x: hidden;
+  }
+
+  .topbar {
+    padding-top: calc(0.9rem + env(safe-area-inset-top, 0px));
   }
 
   .sidebar-backdrop {
@@ -1836,6 +1895,10 @@ html[dir="rtl"] .topbar-right {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .platform-install-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .dashboard-card {
     padding: 0.95rem;
   }
@@ -1862,7 +1925,7 @@ html[dir="rtl"] .topbar-right {
     position: sticky;
     bottom: 0;
     z-index: 20;
-    padding: 0.55rem;
+    padding: 0.55rem 0.55rem calc(0.55rem + env(safe-area-inset-bottom, 0px));
     border: 1px solid var(--border);
     border-radius: 12px;
     background: rgba(11, 16, 32, 0.96);
@@ -1913,6 +1976,10 @@ html[dir="rtl"] .topbar-right {
 
   .modal-actions button {
     width: 100%;
+  }
+
+  .platform-install-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
