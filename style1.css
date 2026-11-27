@@ -764,6 +764,11 @@ body {
   gap: 0.7rem;
 }
 
+.sidebar-close-btn {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
 .brand-logo {
   position: relative;
   isolation: isolate;

@@ -54,6 +54,48 @@ async function runBatch(app) {
   await test("Chat attachment state is initialized", () =>
     app.eval("typeof chatAttachments !== 'undefined'")
   );
+  await test("Mobile sidebar closes from its close button and dashboard links", () => app.eval(`
+    (() => {
+      const sidebar = document.getElementById("sidebar");
+      const toggle = document.getElementById("toggleSidebarBtn");
+      const closed = () =>
+        !sidebar.classList.contains("open") &&
+        sidebar.getAttribute("aria-hidden") === "true" &&
+        toggle.getAttribute("aria-expanded") === "false" &&
+        !document.querySelector(".sidebar-backdrop").classList.contains("open");
+      toggle.click();
+      document.getElementById("closeSidebarBtn").click();
+      const closeButtonWorks = closed();
+      toggle.click();
+      document.querySelector(".sidebar-backdrop").click();
+      const backdropWorks = closed();
+      toggle.click();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      const escapeWorks = closed();
+      toggle.click();
+      document.querySelector('[data-view="overview"]').click();
+      const overviewCloses = closed();
+      toggle.click();
+      document.querySelector('[data-view="progress"]').click();
+      return closeButtonWorks && backdropWorks && escapeWorks && overviewCloses && closed();
+    })()
+  `));
+  await test("Mobile sidebar closes before opening profile and settings", () => app.eval(`
+    (() => {
+      const sidebar = document.getElementById("sidebar");
+      const toggle = document.getElementById("toggleSidebarBtn");
+      const isClosed = () => !sidebar.classList.contains("open");
+      toggle.click();
+      document.getElementById("manageStudentsBtn").click();
+      const profileCloses = isClosed() && document.getElementById("studentModal").classList.contains("open");
+      document.getElementById("closeStudentModalBtn").click();
+      toggle.click();
+      document.getElementById("openApiSettingsBtn").click();
+      const settingsCloses = isClosed() && document.getElementById("apiSettingsModal").classList.contains("open");
+      document.getElementById("closeApiModalBtn").click();
+      return profileCloses && settingsCloses;
+    })()
+  `));
   await test("Progress marker parser rejects malformed JSON", () =>
     app.extractProgressProposal("<AURA_PROGRESS>{bad}</AURA_PROGRESS>").invalid
   );

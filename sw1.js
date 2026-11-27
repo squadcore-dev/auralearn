@@ -1,5 +1,5 @@
-const CACHE_NAME = "auralearn-v32-cache-v18";
-const FILES = ["./", "./index.html", "./style1.css", "./auralearn-prompt1.js", "./ui-translations1.js", "./app1.js", "./manifest1.json", "./AuraLearn-logo1.png", "./auralearn-logo-1801.png", "./auralearn-logo-1921.png", "./auralearn-logo-5121.png"];
+const CACHE_NAME = "auralearn-v32-cache-v19";
+const FILES = ["./", "./index.html", "./style1.css", "./auralearn-prompt1.js", "./ui-translations1.js", "./app1.js", "./manifest1.json", "./auralearn-app-icon-500.png", "./auralearn-app-icon-180.png", "./auralearn-app-icon-192.png", "./auralearn-app-icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(FILES)));

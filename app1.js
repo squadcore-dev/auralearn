@@ -1313,7 +1313,16 @@ document.querySelectorAll(".tab").forEach((t) => {
   };
 });
 
+function closeSidebar() {
+  const sidebar = document.getElementById("sidebar");
+  sidebar.classList.remove("open");
+  sidebar.setAttribute("aria-hidden", window.matchMedia("(max-width: 860px)").matches ? "true" : "false");
+  document.getElementById("toggleSidebarBtn").setAttribute("aria-expanded", "false");
+  document.querySelector(".sidebar-backdrop")?.classList.remove("open");
+}
+
 function setActiveView(view) {
+  closeSidebar();
   const dashboard = document.getElementById("dashboard");
   const workspace = document.querySelector(".workspace");
   document.querySelectorAll(".side-nav-link[data-view]").forEach((link) => {
@@ -1335,11 +1344,6 @@ function setActiveView(view) {
   workspace.classList.remove("hidden");
   const tab = document.querySelector(`.tab[data-tab="${view}"]`);
   if (tab && !tab.classList.contains("active")) tab.click();
-  const sidebar = document.getElementById("sidebar");
-  sidebar.classList.remove("open");
-  sidebar.setAttribute("aria-hidden", "true");
-  document.getElementById("toggleSidebarBtn").setAttribute("aria-expanded", "false");
-  document.querySelector(".sidebar-backdrop")?.classList.remove("open");
 }
 
 document.querySelectorAll("[data-view]").forEach((item) => {
@@ -1359,6 +1363,7 @@ function renderStudentProfiles() {
 }
 
 document.getElementById("manageStudentsBtn").onclick = () => {
+  closeSidebar();
   renderStudentProfiles();
   document.getElementById("studentFormError").textContent = "";
   studentModal.classList.add("open");
@@ -1798,6 +1803,7 @@ document.getElementById("saveCourseProgressBtn").onclick = async () => {
 
 const apiModal = document.getElementById("apiSettingsModal");
 document.getElementById("openApiSettingsBtn").onclick = () => {
+  closeSidebar();
   document.getElementById("key-openai").value = apiKeys.openai;
   document.getElementById("key-gemini").value = apiKeys.gemini;
   document.getElementById("key-claude").value = apiKeys.claude;
@@ -1820,6 +1826,7 @@ document.getElementById("saveApiKeysBtn").onclick = () => {
 
 const snapshotModal = document.getElementById("snapshotModal");
 document.getElementById("snapshotBtn").onclick = () => {
+  closeSidebar();
   const subj = getActiveSubject();
   const snap = [
     "=== AURALEARN V3.2 LEARNING SNAPSHOT ===",
@@ -1842,18 +1849,23 @@ document.getElementById("toggleSidebarBtn").onclick = () => {
   const sidebar = document.getElementById("sidebar");
   const toggleButton = document.getElementById("toggleSidebarBtn");
   const backdrop = document.querySelector(".sidebar-backdrop");
-  sidebar.classList.toggle("open");
-  const isOpen = sidebar.classList.contains("open");
-  sidebar.setAttribute("aria-hidden", isOpen ? "false" : "true");
-  toggleButton.setAttribute("aria-expanded", isOpen ? "true" : "false");
-  if (backdrop) backdrop.classList.toggle("open", isOpen);
+  if (sidebar.classList.contains("open")) {
+    closeSidebar();
+    return;
+  }
+  sidebar.classList.add("open");
+  sidebar.setAttribute("aria-hidden", "false");
+  toggleButton.setAttribute("aria-expanded", "true");
+  if (backdrop) backdrop.classList.add("open");
 };
+
+document.getElementById("closeSidebarBtn").onclick = closeSidebar;
 
 const sidebarBackdrop = document.createElement("button");
 sidebarBackdrop.type = "button";
 sidebarBackdrop.className = "sidebar-backdrop";
 sidebarBackdrop.setAttribute("aria-label", "Close menu");
-sidebarBackdrop.onclick = () => document.getElementById("toggleSidebarBtn").click();
+sidebarBackdrop.onclick = closeSidebar;
 document.body.appendChild(sidebarBackdrop);
 
 document.addEventListener("keydown", (event) => {
@@ -1861,10 +1873,7 @@ document.addEventListener("keydown", (event) => {
   document.querySelectorAll(".modal.open").forEach((modal) => modal.classList.remove("open"));
   const sidebar = document.getElementById("sidebar");
   if (sidebar.classList.contains("open")) {
-    sidebar.classList.remove("open");
-    sidebar.setAttribute("aria-hidden", "true");
-    document.getElementById("toggleSidebarBtn").setAttribute("aria-expanded", "false");
-    document.querySelector(".sidebar-backdrop")?.classList.remove("open");
+    closeSidebar();
   }
 });
 
