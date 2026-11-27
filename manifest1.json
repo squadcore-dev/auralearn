@@ -1,0 +1,25 @@
+{
+  "name": "AuraLearn v3.2 — Adaptive AI Tutor",
+  "short_name": "AuraLearn",
+  "description": "Adaptive AI Tutor with multi-language support, per-subject workspaces, multi-AI integration, and coding lab.",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b1020",
+  "theme_color": "#0b1020",
+  "icons": [
+    {
+      "src": "./auralearn-logo-1921.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./auralearn-logo-5121.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

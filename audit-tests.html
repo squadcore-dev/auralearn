@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AuraLearn audit tests</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    .pass { color: #08783f; }
+    .fail { color: #b42318; }
+    iframe { width: 1px; height: 1px; position: absolute; opacity: 0; }
+  </style>
+</head>
+<body>
+  <h1>AuraLearn audit tests</h1>
+  <ol id="results"></ol>
+  <iframe id="app" src="../index.html?auratest=1"></iframe>
+  <script src="./audit-tests.js"></script>
+</body>
+</html>

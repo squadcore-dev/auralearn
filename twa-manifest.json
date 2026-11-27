@@ -1,0 +1,23 @@
+{
+  "packageId": "com.squadcore.auralearn",
+  "host": "squadcore-dev.github.io",
+  "name": "AuraLearn",
+  "launcherName": "AuraLearn",
+  "display": "standalone",
+  "themeColor": "#0b1020",
+  "navigationColor": "#0b1020",
+  "navigationColorDark": "#0b1020",
+  "navigationDividerColor": "#0b1020",
+  "backgroundColor": "#0b1020",
+  "enableNotifications": false,
+  "startUrl": "/AuraLearn/",
+  "iconUrl": "https://squadcore-dev.github.io/AuraLearn/auralearn-logo-5121.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android-keystore.jks",
+    "alias": "auralearn"
+  },
+  "appVersionName": "3.2.0",
+  "appVersionCode": 32,
+  "shortcuts": []
+}

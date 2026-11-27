@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1020" />
+  <title>AuraLearn v3.2 — Adaptive AI Tutor</title>
+  <link rel="manifest" href="./manifest1.json" />
+  <script>
+    window.auralearnInstallPrompt = null;
+    window.addEventListener("beforeinstallprompt", (event) => {
+      event.preventDefault();
+      window.auralearnInstallPrompt = event;
+    });
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw1.js").catch((error) => {
+        console.error("AuraLearn service worker registration failed:", error);
+      });
+    }
+  </script>
+  <link rel="icon" type="image/png" sizes="500x500" href="./AuraLearn-logo1.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./auralearn-logo-1801.png" />
+  <link rel="stylesheet" href="./style1.css" />
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <span class="brand-logo-frame">
+            <img class="brand-logo-image" src="./AuraLearn-logo1.png" alt="" />
+          </span>
+        </div>
+        <div>
+          <h1>AuraLearn</h1>
+          <span class="badge">ADAPTIVE AI TUTOR</span>
+        </div>
+      </div>
+
+      <nav class="side-nav" aria-label="Main navigation">
+        <button class="side-nav-link active" data-view="overview" data-i18n="navOverview"><span>▦</span>Overview</button>
+        <button class="side-nav-link" data-view="tutor" data-i18n="navTutor"><span>◉</span>AI Tutor</button>
+        <button class="side-nav-link" data-view="notes" data-i18n="navCourses"><span>▱</span>My Courses</button>
+        <button class="side-nav-link" data-view="quiz" data-i18n="navPractice"><span>◎</span>Practice</button>
+        <button class="side-nav-link" data-view="progress" data-i18n="navProgress"><span>▥</span>Progress</button>
+      </nav>
+
+      <button class="sidebar-profile" id="manageStudentsBtn" type="button">
+        <div class="profile-avatar">A</div>
+        <div><strong id="sidebarProfileName">My learning</strong><span id="sidebarProfileLevel">Choose a course</span></div>
+      </button>
+      <div hidden>
+        <ul id="subjectList"></ul>
+        <div id="xpLedgerBox"></div>
+        <div id="knowledgeStatesList"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button class="side-nav-link" id="openApiSettingsBtn" data-i18n="settings"><span>⚙</span>Settings</button>
+        <button class="side-nav-link" id="snapshotBtn" data-i18n="snapshot"><span>ⓘ</span>Learning Snapshot</button>
+        <button class="btn-outline full-width" id="installAppBtn" type="button">
+          <span>📲</span>
+          <span>Install app</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="mobile-header-row">
+            <button class="btn-icon mobile-only" id="toggleSidebarBtn" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false">☰</button>
+            <div class="mobile-brand">
+              <span class="mobile-brand-logo"><img src="./AuraLearn-logo1.png" alt="" /></span>
+              <div>
+                <strong>AuraLearn</strong>
+                <small>ADAPTIVE AI TUTOR</small>
+              </div>
+            </div>
+            <button class="btn-outline mobile-only mobile-install-button" id="installAppMobileBtn" type="button" aria-label="Download app" title="Download app">
+              <span aria-hidden="true">⬇</span>
+            </button>
+            <button class="mobile-profile" id="mobileProfileBtn" type="button">
+              <span class="profile-avatar">A</span>
+              <strong id="mobileProfileName">Learner</strong>
+            </button>
+          </div>
+          <div class="mobile-course-header">
+            <h2 id="currentSubjectTitle">Choose a course to begin</h2>
+            <p id="currentSubjectDesc" class="muted-text"></p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="control-group">
+            <label for="learningModeSelect" data-i18n="modeLabel">Mode:</label>
+            <select id="learningModeSelect">
+              <option value="DEEP LEARNING" data-i18n="mode_DEEP LEARNING">DEEP LEARNING</option>
+              <option value="QUICK REVIEW" data-i18n="mode_QUICK REVIEW">QUICK REVIEW</option>
+              <option value="GUIDED PRACTICE" data-i18n="mode_GUIDED PRACTICE">GUIDED PRACTICE</option>
+              <option value="INDEPENDENT CHALLENGE" data-i18n="mode_INDEPENDENT CHALLENGE">INDEPENDENT CHALLENGE</option>
+              <option value="EXAM PREPARATION" data-i18n="mode_EXAM PREPARATION">EXAM PREPARATION</option>
+              <option value="KNOWLEDGE RECOVERY" data-i18n="mode_KNOWLEDGE RECOVERY">KNOWLEDGE RECOVERY</option>
+              <option value="REVISION" data-i18n="mode_REVISION">REVISION</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label for="aiProviderSelect" data-i18n="providerLabel">Provider:</label>
+            <select id="aiProviderSelect">
+              <option value="demo">AuraLearn — Demo mode (not an AI model)</option>
+              <option value="openai">ChatGPT (OpenAI)</option>
+              <option value="gemini">Gemini (Google)</option>
+              <option value="claude">Claude (Anthropic)</option>
+              <option value="copilot">Copilot (Microsoft / Azure)</option>
+              <option value="meta">Meta Llama (Groq / OpenRouter)</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label for="languageSelect" data-i18n="languageLabel">Language:</label>
+            <select id="languageSelect"></select>
+          </div>
+        </div>
+      </header>
+
+      <section class="dashboard" id="dashboard">
+        <div class="dashboard-welcome">
+          <div>
+            <p class="eyebrow" id="dashboardDate"></p>
+            <h2><span id="dashboardGreeting">Welcome back</span>, <span id="dashboardStudent">Learner</span> <span class="wave">✦</span></h2>
+            <p class="dashboard-subtitle" data-i18n="dashboardSubtitle">A little progress each day adds up. Ready to keep learning?</p>
+          </div>
+          <button class="btn-primary start-session-btn" data-view="tutor"><span class="plus">＋</span> <span data-i18n="startSession">Start new session</span></button>
+        </div>
+
+        <div class="stats-grid">
+          <article class="stat-card">
+            <span class="stat-icon purple">ϟ</span>
+            <div><span class="stat-label" data-i18n="totalXP">Total XP</span><strong id="dashboardXp">0</strong><small data-i18n="learningPoints">Learning points earned</small></div>
+          </article>
+          <article class="stat-card">
+            <span class="stat-icon teal">◎</span>
+            <div><span class="stat-label" data-i18n="unitsCompleted">Pages completed</span><strong id="dashboardUnitsDone">0</strong><small data-i18n="acrossCourses">Across your courses</small></div>
+          </article>
+          <article class="stat-card">
+            <span class="stat-icon orange">▱</span>
+            <div><span class="stat-label" data-i18n="overallProgress">Overall progress</span><strong id="dashboardOverallProgress">0%</strong><small data-i18n="weightedCourseProgress">Based on completed pages</small></div>
+          </article>
+          <article class="stat-card">
+            <span class="stat-icon green">▤</span>
+            <div><span class="stat-label" data-i18n="coursesCompleted">Courses completed</span><strong id="dashboardCompletedCourses">0</strong><small data-i18n="allPagesComplete">All course pages completed</small></div>
+          </article>
+        </div>
+
+        <div class="dashboard-grid">
+          <article class="dashboard-card activity-card" id="dashboard-progress">
+            <div class="card-heading">
+              <div><span class="eyebrow" data-i18n="yourLearning">YOUR LEARNING</span><h3 data-i18n="conceptEvidence">Concept evidence</h3></div>
+              <span class="subtle-label" data-i18n="evidenceLevels">Evidence levels</span>
+            </div>
+            <div class="evidence-chart" id="evidenceChart"></div>
+          </article>
+
+          <article class="dashboard-card continue-card">
+            <div class="card-heading">
+              <div><span class="eyebrow" data-i18n="continueEyebrow">PICK UP WHERE YOU LEFT OFF</span><h3 data-i18n="continueLearning">Continue learning</h3></div>
+            </div>
+            <div class="next-lesson">
+              <div class="lesson-icon">✦</div>
+              <div><span class="lesson-subject" id="dashboardActiveSubject">Your course</span><strong id="dashboardActiveGoal">Choose a topic to begin</strong><small id="dashboardLearningMode">DEEP LEARNING</small></div>
+            </div>
+            <button class="btn-secondary continue-button" data-view="tutor"><span data-i18n="continueSession">Continue session</span><span>›</span></button>
+          </article>
+
+          <article class="dashboard-card courses-card">
+            <div class="card-heading">
+              <div><span class="eyebrow" data-i18n="yourLibrary">YOUR LIBRARY</span><h3 data-i18n="coursesInProgress">Courses in progress</h3></div>
+              <button class="text-button" data-view="notes"><span data-i18n="viewAll">View all</span> <span>›</span></button>
+            </div>
+            <div class="course-list" id="dashboardCourseList"></div>
+            <button class="add-course-button" id="openNewSubjectModal"><span data-i18n="addCourse">＋ Add a course</span></button>
+          </article>
+
+          <article class="dashboard-card review-card">
+            <div class="card-heading">
+              <div><span class="eyebrow" data-i18n="keepGoing">KEEP IT GOING</span><h3 data-i18n="reviewPractice">Review & practice</h3></div>
+              <span class="review-count" id="reviewCount">0</span>
+            </div>
+            <div class="review-list" id="dashboardReviewList"></div>
+            <button class="text-button practice-link" data-view="quiz"><span data-i18n="goToPractice">Go to practice</span> <span>›</span></button>
+          </article>
+        </div>
+      </section>
+
+      <section class="workspace hidden">
+        <div class="tabs">
+          <button class="tab active" data-tab="tutor" data-i18n="navTutor">AI Tutor</button>
+          <button class="tab" data-tab="notes" data-i18n="tabMaterials">Course materials</button>
+          <button class="tab" data-tab="quiz" data-i18n="tabAssessment">Assessment and quizzes</button>
+          <button class="tab" data-tab="code" data-i18n="tabCode">Code lab</button>
+        </div>
+
+        <!-- 1. Adaptive tutor -->
+        <div class="tab-panel active" id="tab-tutor">
+          <div class="chat-box" id="chatBox"></div>
+
+          <div class="quick-prompts">
+            <button class="chip" data-i18n="promptDiagnostic" data-prompt="Begin by diagnosing my level for this lesson, explain one core concept, and then ask me a question.">Diagnose + one concept</button>
+            <button class="chip" data-i18n="promptChallenge" data-prompt="Give me an applied challenge that tests understanding and independent reasoning.">Aura Challenge</button>
+            <button class="chip" data-i18n="promptReshow" data-prompt="Re-explain the previous idea in a different way with a clear practical example, without repeating the same wording.">Re-explain differently</button>
+            <button class="chip" data-i18n="promptFinalAssessment" data-prompt="Give me a final assessment of the learning outcomes for this unit with a clear report.">Final assessment</button>
+          </div>
+
+          <div class="chat-actions">
+            <button class="btn-outline" id="deleteChatBtn" type="button" data-i18n="deleteChat">Delete chat permanently</button>
+          </div>
+          <form class="chat-input-area" id="chatForm">
+            <div class="chat-composer">
+              <textarea id="userPromptInput" rows="2" placeholder="Write your answer, question, or learning goal..." data-i18n-placeholder="chatPlaceholder"></textarea>
+              <div class="chat-attachment-controls">
+                <button class="btn-outline" id="attachChatFileBtn" type="button" data-i18n="attachChatFile">＋ Attach files (optional)</button>
+                <input type="file" id="chatFileInput" accept=".pdf,.pptx,.docx,.txt,.md,.mp3,.mp4,audio/mpeg,video/mp4" multiple hidden />
+                <span id="chatAttachmentNames" class="muted-text" aria-live="polite"></span>
+                <button class="text-button" id="clearChatFilesBtn" type="button" data-i18n="removeAttachments" hidden>Remove attachments</button>
+                <small class="muted-text" data-i18n="chatAttachmentHelp">Documents are extracted as text; MP3/MP4 analysis requires Gemini.</small>
+              </div>
+            </div>
+            <button type="submit" class="btn-primary" id="sendPromptBtn" data-i18n="send">Send</button>
+          </form>
+        </div>
+
+        <!-- 2. Course files and materials -->
+        <div class="tab-panel" id="tab-notes">
+          <div class="notes-toolbar">
+            <input type="text" id="noteTitleInput" placeholder="Lesson or reference title" data-i18n-placeholder="noteTitlePlaceholder" />
+            <label class="checkbox-label">
+              <input type="checkbox" id="noteAuthoritativeCheck" checked />
+              <span data-i18n="authoritative">Primary course reference</span>
+            </label>
+            <button class="btn-primary" id="saveNoteBtn" data-i18n="saveNote">Save to course</button>
+            <button class="btn-secondary" id="exportSubjectBtn" data-i18n="exportJson">Export JSON</button>
+          </div>
+          <textarea id="noteContentInput" class="note-editor" placeholder="Paste course notes or reference text here..." data-i18n-placeholder="noteContentPlaceholder"></textarea>
+          <div class="saved-notes-grid" id="savedNotesGrid"></div>
+        </div>
+
+        <!-- 3. Assessment and quizzes -->
+        <div class="tab-panel" id="tab-quiz">
+          <div class="quiz-header">
+            <div class="quiz-controls">
+              <select id="assessmentTypeSelect">
+                <option value="formative" data-i18n="formative">Formative assessment</option>
+                <option value="summative" data-i18n="summative">Summative assessment (no hints)</option>
+              </select>
+              <button class="btn-primary" id="generateQuizBtn" data-i18n="generateQuestion">Generate assessment question</button>
+            </div>
+            <p class="muted-text" data-i18n="summativeWarning">Summative assessments do not provide hints or answers and preserve test integrity.</p>
+            <p class="muted-text" id="assessmentStatus" role="status" aria-live="polite"></p>
+          </div>
+          <div id="quizContainer" class="quiz-container"></div>
+        </div>
+
+        <!-- 4. Programming language lab -->
+        <div class="tab-panel" id="tab-code">
+          <div class="code-toolbar">
+            <select id="codeLangSelect">
+              <option value="javascript">JavaScript (.js)</option>
+              <option value="typescript">TypeScript (.ts)</option>
+              <option value="python">Python (.py)</option>
+              <option value="cpp">C++ (.cpp)</option>
+              <option value="c">C (.c)</option>
+              <option value="java">Java (.java)</option>
+              <option value="csharp">C# (.cs)</option>
+              <option value="html">HTML5 (.html)</option>
+              <option value="css">CSS3 (.css)</option>
+              <option value="sql">SQL (.sql)</option>
+              <option value="php">PHP (.php)</option>
+              <option value="go">Go (.go)</option>
+              <option value="rust">Rust (.rs)</option>
+              <option value="kotlin">Kotlin (.kt)</option>
+              <option value="swift">Swift (.swift)</option>
+              <option value="bash">Bash / Shell (.sh)</option>
+            </select>
+            <button class="btn-primary" id="runCodeLabBtn" data-i18n="runCode">Run / inspect code</button>
+            <button class="btn-secondary" id="downloadCodeFileBtn" data-i18n="downloadCode">Download code file</button>
+            <button class="btn-outline" id="askTutorCodeBtn" data-i18n="reviewCode">Review adaptively with AuraLearn</button>
+          </div>
+          <textarea id="codeEditorArea" class="code-editor" spellcheck="false"></textarea>
+          <pre id="codeOutputBox" class="code-output" data-i18n="codeOutputPlaceholder">Output will appear here...</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Create course modal -->
+  <div class="modal" id="newSubjectModal">
+    <div class="modal-card large">
+      <h3 data-i18n="newSubjectTitle">Create a new course</h3>
+      <label for="newSubjectName" data-i18n="courseName">Course and lesson name</label>
+      <input type="text" id="newSubjectName" placeholder="Example: Data structures — Binary trees" data-i18n-placeholder="courseNamePlaceholder" />
+      <label for="newSubjectLevel" data-i18n="studentLevel">Student level</label>
+      <input type="text" id="newSubjectLevel" placeholder="Example: First-year university" data-i18n-placeholder="levelPlaceholder" />
+      <label for="newSubjectGoal" data-i18n="learningGoal">Learning goal</label>
+      <input type="text" id="newSubjectGoal" placeholder="Example: Understand and apply tree traversal" data-i18n-placeholder="goalPlaceholder" />
+      <div class="unit-config">
+        <div><label for="newSubjectTotalUnits" data-i18n="totalUnits">Total pages/slides/lessons</label><input id="newSubjectTotalUnits" type="number" min="0" step="1" value="0" /></div>
+        <div><label for="newSubjectUnitLabel" data-i18n="unitType">Unit type</label><select id="newSubjectUnitLabel"><option value="pages" data-i18n="pages">Pages</option><option value="slides" data-i18n="slides">Slides</option><option value="lessons" data-i18n="lessons">Lessons</option></select></div>
+      </div>
+      <label for="newSubjectFile" data-i18n="attachMaterial">Attach PDF or PowerPoint (optional)</label>
+      <input type="file" id="newSubjectFile" accept=".pdf,.pptx,.docx,.txt,.md" />
+      <small class="muted-text" data-i18n="fileProcessingNotice">Text is extracted in your browser. The extracted text is included with AI requests; the original file is not uploaded.</small>
+      <small class="muted-text" id="newSubjectFileStatus" aria-live="polite"></small>
+      <small class="muted-text" data-i18n="fileCountHelp">Enter the total page/slide count above; uploaded file counts are not guessed.</small>
+      <label for="newSubjectColor" data-i18n="courseColor">Course color</label>
+      <input type="color" id="newSubjectColor" value="#d4af37" />
+      <p class="field-error" id="subjectFormError" aria-live="polite"></p>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="closeSubjectModalBtn" data-i18n="cancel">Cancel</button>
+        <button class="btn-primary" id="createSubjectBtn" data-i18n="createCourse">Create course</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="courseProgressModal">
+    <div class="modal-card">
+      <h3 data-i18n="updateCourseProgress">Update course progress</h3>
+      <p class="muted-text" id="progressCourseName"></p>
+      <label for="progressCompletedUnits" data-i18n="unitsCompletedLabel">Pages/slides completed</label>
+      <input id="progressCompletedUnits" type="number" min="0" step="1" />
+      <label for="progressTotalUnits" data-i18n="totalUnits">Total pages/slides/lessons</label>
+      <input id="progressTotalUnits" type="number" min="0" step="1" />
+      <label for="progressUnitLabel" data-i18n="unitType">Unit type</label>
+      <select id="progressUnitLabel"><option value="pages" data-i18n="pages">Pages</option><option value="slides" data-i18n="slides">Slides</option><option value="lessons" data-i18n="lessons">Lessons</option></select>
+      <label for="progressCourseFile" data-i18n="attachMaterial">Attach or replace course file</label>
+      <input type="file" id="progressCourseFile" accept=".pdf,.pptx,.docx,.txt,.md" />
+      <small class="muted-text" data-i18n="fileProcessingNotice">Text is extracted in your browser. The extracted text is included with AI requests; the original file is not uploaded.</small>
+      <small class="muted-text" id="progressCourseFileStatus" aria-live="polite"></small>
+      <small class="muted-text" id="progressCourseFileName"></small>
+      <a id="progressCourseFileLink" class="course-file-link" hidden target="_blank" rel="noopener"></a>
+      <p class="field-error" id="progressFormError" aria-live="polite"></p>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="closeCourseProgressBtn" data-i18n="cancel">Cancel</button>
+        <button class="btn-primary" id="saveCourseProgressBtn" data-i18n="saveProgress">Save progress</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="studentModal">
+    <div class="modal-card">
+      <h3 data-i18n="studentProfiles">Student profiles</h3>
+      <label for="studentProfileSelect" data-i18n="switchStudent">Choose a student</label>
+      <select id="studentProfileSelect"></select>
+      <label for="studentNameInput" data-i18n="studentName">Student name</label>
+      <input id="studentNameInput" type="text" />
+      <label for="studentGradeInput" data-i18n="studentGrade">Grade / learning level</label>
+      <input id="studentGradeInput" type="text" />
+      <p class="field-error" id="studentFormError" aria-live="polite"></p>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="closeStudentModalBtn" data-i18n="cancel">Cancel</button>
+        <button class="btn-secondary" id="addStudentBtn" data-i18n="addStudent">Add student</button>
+        <button class="btn-primary" id="saveStudentBtn" data-i18n="saveAndSwitch">Save and switch</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI settings modal -->
+  <div class="modal" id="apiSettingsModal">
+    <div class="modal-card large">
+      <h3 data-i18n="apiSettingsTitle">AI settings (AuraLearn v3.2 system prompt)</h3>
+      <p class="muted-text" data-i18n="apiSettingsDesc">The full AuraLearn v3.2 system prompt is sent automatically with each request. Your API keys are stored locally only.</p>
+      <p class="muted-text"><strong>Security notice:</strong> Browser-only API keys are visible to scripts running on this origin and are not a secure secret store. Use a backend for production.</p>
+      <div class="api-grid">
+        <div>
+          <label>OpenAI (ChatGPT) API Key</label>
+          <input type="password" id="key-openai" placeholder="sk-..." />
+        </div>
+        <div>
+          <label>Google Gemini API Key</label>
+          <input type="password" id="key-gemini" placeholder="AIza..." />
+        </div>
+        <div>
+          <label>Anthropic Claude API Key</label>
+          <input type="password" id="key-claude" placeholder="sk-ant-..." />
+        </div>
+        <div>
+          <label>Microsoft Copilot / Azure Endpoint & Key</label>
+          <input type="password" id="key-copilot" placeholder="https://your-resource.openai.azure.com|API_KEY" />
+        </div>
+        <div>
+          <label>Meta Llama (Groq / OpenRouter) API Key</label>
+          <input type="password" id="key-meta" placeholder="gsk_... or sk-or-..." />
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="closeApiModalBtn" data-i18n="close">Close</button>
+        <button class="btn-primary" id="saveApiKeysBtn" data-i18n="saveSettings">Save settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Learning snapshot modal -->
+  <div class="modal" id="snapshotModal">
+    <div class="modal-card large">
+      <h3 data-i18n="snapshotTitle">Learning Snapshot</h3>
+      <textarea id="snapshotTextarea" class="note-editor" readonly></textarea>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="copySnapshotBtn" data-i18n="copySnapshot">Copy snapshot</button>
+        <button class="btn-primary" id="closeSnapshotBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./auralearn-prompt1.js"></script>
+  <script src="./ui-translations1.js"></script>
+  <script src="./app1.js"></script>
+</body>
+</html>
