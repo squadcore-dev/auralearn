@@ -554,6 +554,18 @@ select:focus-visible {
 .chat-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.chat-task-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-inline-end: auto;
+  font-size: 0.85rem;
+  color: var(--text-muted);
 }
 
 .chat-attachment-controls [hidden] {
@@ -670,6 +682,8 @@ select:focus-visible {
   padding: 1.4rem;
   width: 100%;
   max-width: 470px;
+  max-height: 90vh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 0.7rem;
@@ -696,6 +710,33 @@ select:focus-visible {
   justify-content: flex-end;
   gap: 0.65rem;
   margin-top: 0.4rem;
+}
+
+.onboarding-details {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  background: var(--bg-card);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.onboarding-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--gold);
+}
+
+.planner-preview {
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  background: rgba(11, 16, 32, 0.45);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  white-space: pre-wrap;
 }
 
 .mobile-only {

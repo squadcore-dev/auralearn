@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="AuraLearn" />
   <meta name="application-name" content="AuraLearn" />
-  <title>AuraLearn v3.2 — Adaptive AI Tutor</title>
+  <title>AuraLearn v3.4 — Adaptive AI Tutor</title>
   <link rel="manifest" href="./manifest1.json" />
   <script>
     window.auralearnInstallPrompt = null;
@@ -253,6 +253,16 @@
           </div>
 
           <div class="chat-actions">
+            <label class="chat-task-control" for="aiTaskSelect">
+              <span data-i18n="taskModeLabel">Task:</span>
+              <select id="aiTaskSelect">
+                <option value="tutor" data-i18n="taskMode_tutor">Tutor (Explain &amp; Learn)</option>
+                <option value="verify" data-i18n="taskMode_verify">Verify (Code / Logic Audit)</option>
+                <option value="plan" data-i18n="taskMode_plan">Planner (Schedule &amp; Spaced Review)</option>
+                <option value="assess" data-i18n="taskMode_assess">Assess (Objectives &amp; Check)</option>
+              </select>
+            </label>
+            <button class="btn-secondary" id="concludeSessionBtn" type="button" data-i18n="concludeSession">End &amp; save session</button>
             <button class="btn-outline" id="deleteChatBtn" type="button" data-i18n="deleteChat">Delete chat permanently</button>
           </div>
           <form class="chat-input-area" id="chatForm">
@@ -387,7 +397,7 @@
   </div>
 
   <div class="modal" id="studentModal">
-    <div class="modal-card">
+    <div class="modal-card large">
       <h3 data-i18n="studentProfiles">Student profiles</h3>
       <label for="studentProfileSelect" data-i18n="switchStudent">Choose a student</label>
       <select id="studentProfileSelect"></select>
@@ -395,8 +405,39 @@
       <input id="studentNameInput" type="text" />
       <label for="studentGradeInput" data-i18n="studentGrade">Grade / learning level</label>
       <input id="studentGradeInput" type="text" />
+      <label for="studentAcademicBgInput" data-i18n="academicBackground">Academic background</label>
+      <textarea id="studentAcademicBgInput" rows="2" placeholder="e.g., Computer Engineering & Informatics student with hands-on electronics and web dev experience"></textarea>
+      <label for="studentCognitiveStyleInput" data-i18n="cognitiveStyle">Cognitive &amp; learning style</label>
+      <textarea id="studentCognitiveStyleInput" rows="2" placeholder="e.g., Practical, systems-oriented thinker who learns through engineering analogies and hands-on examples"></textarea>
+      <label for="studentExplanationPrefsInput" data-i18n="explanationPreferences">Explanation preferences</label>
+      <textarea id="studentExplanationPrefsInput" rows="2" placeholder="e.g., Direct and concise, numbered steps, Arabic explanations with English/French technical terms"></textarea>
+      <label for="studentLearningHistoryInput" data-i18n="learningHistory">Recent learning history (latest 5 entries, one per line)</label>
+      <textarea id="studentLearningHistoryInput" rows="3" placeholder="One recent topic, mastered concept, or struggle per line (max 5 kept)"></textarea>
+      <details class="onboarding-details">
+        <summary data-i18n="onboardingSectionTitle">Optional onboarding &amp; weekly planner (skippable)</summary>
+        <p class="muted-text" data-i18n="onboardingPrivacyNote">All fields below are optional. Never enter your exact home address, phone number, or passwords.</p>
+        <div class="unit-config">
+          <div><label for="studentAgeInput" data-i18n="studentAge">Age (optional)</label><input id="studentAgeInput" type="number" min="5" max="110" placeholder="e.g. 20" /></div>
+          <div><label for="studentCountryInput" data-i18n="studentCountry">Country (optional)</label><input id="studentCountryInput" type="text" placeholder="e.g. Lebanon" /></div>
+        </div>
+        <div class="unit-config">
+          <div><label for="studentWeeklyCommitmentsInput" data-i18n="weeklyCommitments">Weekly classes/work (hours)</label><input id="studentWeeklyCommitmentsInput" type="number" min="0" max="120" step="0.5" value="0" /></div>
+          <div><label for="studentCommuteKmInput" data-i18n="commuteKm">One-way commute (km, optional)</label><input id="studentCommuteKmInput" type="number" min="0" max="300" step="0.5" value="0" /></div>
+        </div>
+        <label for="studentTransportSelect" data-i18n="transportation">Transportation (optional)</label>
+        <select id="studentTransportSelect">
+          <option value="none" data-i18n="transportNone">None / Remote</option>
+          <option value="walk" data-i18n="transportWalk">Walk</option>
+          <option value="bike" data-i18n="transportBike">Bicycle</option>
+          <option value="transit" data-i18n="transportTransit">Public transit</option>
+          <option value="car" data-i18n="transportCar">Car</option>
+        </select>
+        <div class="planner-preview" id="studentPlannerPreview"></div>
+        <button class="btn-secondary" id="acceptWeeklyPlanBtn" type="button" data-i18n="acceptWeeklyPlan">Accept weekly plan proposal</button>
+      </details>
       <p class="field-error" id="studentFormError" aria-live="polite"></p>
       <div class="modal-actions">
+        <button class="btn-outline" id="loadSeedProfileBtn" type="button" data-i18n="loadSeedProfile">Load Engineering Seed</button>
         <button class="btn-secondary" id="closeStudentModalBtn" data-i18n="cancel">Cancel</button>
         <button class="btn-secondary" id="addStudentBtn" data-i18n="addStudent">Add student</button>
         <button class="btn-primary" id="saveStudentBtn" data-i18n="saveAndSwitch">Save and switch</button>
@@ -407,8 +448,8 @@
   <!-- AI settings modal -->
   <div class="modal" id="apiSettingsModal">
     <div class="modal-card large">
-      <h3 data-i18n="apiSettingsTitle">AI settings (AuraLearn v3.2 system prompt)</h3>
-      <p class="muted-text" data-i18n="apiSettingsDesc">The full AuraLearn v3.2 system prompt is sent automatically with each request. Your API keys are stored locally only.</p>
+      <h3 data-i18n="apiSettingsTitle">AI settings (AuraLearn v3.4)</h3>
+      <p class="muted-text" data-i18n="apiSettingsDesc">Task-routed AuraLearn v3.4 instructions are sent automatically with each request. Your API keys are stored locally only.</p>
       <p class="muted-text"><strong>Security notice:</strong> Browser-only API keys are visible to scripts running on this origin and are not a secure secret store. Use a backend for production.</p>
       <div class="api-grid">
         <div>
@@ -452,6 +493,8 @@
   </div>
 
   <script src="./auralearn-prompt1.js"></script>
+  <script src="./auralearn-v34-engine.js"></script>
+  <script src="./learning-profile1.js"></script>
   <script src="./ui-translations1.js"></script>
   <script src="./app1.js"></script>
 </body>

@@ -154,6 +154,93 @@ async function runBatch(app) {
   await test("Stored XP cannot be negative", () => app.eval(`
     (() => { state.xp = -50; normalizeStoredState(); return state.xp >= 0; })()
   `));
+  await test("Seed learning profile matches engineering schema and caps learning_history at 5", () => app.eval(`
+    (() => {
+      const seed = createSeedLearningProfile();
+      let updated = seed;
+      for (let i = 1; i <= 7; i += 1) {
+        updated = appendLearningHistoryEntry(updated, "Session takeaway " + i);
+      }
+      return (
+        typeof seed.academic_background === "string" &&
+        seed.academic_background.includes("Computer Engineering") &&
+        typeof seed.cognitive_style === "string" &&
+        typeof seed.explanation_preferences === "string" &&
+        updated.learning_history.length === 5 &&
+        updated.learning_history[0] === "Session takeaway 3" &&
+        updated.learning_history[4] === "Session takeaway 7"
+      );
+    })()
+  `));
+  await test("Dynamic Gemini system_instruction routes tutor, verify, plan, assess, and summarize concisely", async () => {
+    const ok = await app.eval(`
+      (async () => {
+        state.learningProfile = createSeedLearningProfile();
+        const tutorPrompt = await buildSystemPrompt("tutor");
+        const verifyPrompt = await buildSystemPrompt("verify");
+        const planPrompt = await buildSystemPrompt("plan");
+        const assessPrompt = await buildSystemPrompt("assess");
+        const summarizeConfig = buildTaskConfig({ taskType: "summarize" });
+        const payload = buildGeminiGenerateContentPayload({
+          systemInstructionText: tutorPrompt,
+          contents: [{ role: "user", parts: [{ text: "Explain pointers" }] }]
+        });
+        const injected = payload?.systemInstruction?.parts?.[0]?.text || "";
+        return (
+          injected.includes("LEARNER PROFILE:") &&
+          injected.includes("Computer Engineering & Informatics") &&
+          injected.includes("explain in Arabic") &&
+          injected.includes("History (") &&
+          verifyPrompt.includes("Strict Technical Auditor") &&
+          !verifyPrompt.includes("LEARNER PROFILE:") &&
+          planPrompt.includes("Smart Weekly Planner") &&
+          assessPrompt.includes("Assessment & Objective Evaluator") &&
+          summarizeConfig.generationConfig.maxOutputTokens === 120
+        );
+      })()
+    `);
+    return ok;
+  });
+  await test("v3.4 Knowledge transitions prevent single-mistake mastery downgrade and compute spaced schedule", () => app.eval(`
+    (() => {
+      const slip = transitionConceptState({
+        currentState: "MASTERED",
+        currentEvidenceLevel: 4,
+        independentCount: 2,
+        proposedState: "DEVELOPING",
+        proposedEvidenceLevel: 1,
+        isolatedMistake: true
+      });
+      const plan = buildWeeklyPlanProposal({ onboarding: { weeklyCommittedHours: 30, sleepHoursPerDay: 8 } });
+      const snap = buildLearningSnapshot({ studentName: state.studentName, subject: getActiveSubject(), profile: state.learningProfile });
+      return (
+        slip.state === "MASTERED" &&
+        slip.reviewFlag === true &&
+        plan.status === "proposal" &&
+        plan.pushNotificationsGuaranteed === false &&
+        snap.includes("AURALEARN V3.4 LEARNING SNAPSHOT")
+      );
+    })()
+  `));
+  await test("End-of-session memory updater summarizes and appends without exceeding 5 entries", async () => {
+    const ok = await app.eval(`
+      (async () => {
+        const subj = getActiveSubject();
+        state.learningProfile = createEmptyLearningProfile();
+        activeStudent.learningProfile = state.learningProfile;
+        subj.messages.push({ role: "user", text: "Explain MOSFET gate threshold voltage with an engineering analogy." });
+        subj.messages.push({ role: "ai", provider: "Gemini", text: "Think of Vgs(th) like a spring-loaded valve." });
+        const summary = await concludeStudySession({ subject: subj, student: activeStudent, reason: "audit", quiet: true });
+        return (
+          typeof summary === "string" &&
+          summary.length > 0 &&
+          activeStudent.learningProfile.learning_history.length === 1 &&
+          activeStudent.learningProfile.learning_history[0] === summary
+        );
+      })()
+    `);
+    return ok;
+  });
   await test("Unexpected exception is contained", () => {
     try {
       app.eval("throw new Error('intentional isolation failure test')");
