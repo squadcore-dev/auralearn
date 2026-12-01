@@ -61,10 +61,12 @@ const API_KEY_STORAGE = "auralearn_v32_api_keys";
 const TEST_MODE = new URL(window.location.href).searchParams.get("auratest") === "1";
 window.AURALEARN_TEST_MODE = TEST_MODE;
 
+const tr = (key, params) => (typeof window.t === "function" ? window.t(key, params) : key);
+
 const testStorageMemory = new Map();
 const appStorage = TEST_MODE
   ? {
-      getItem: (key) => testStorageMemory.has(key) ? testStorageMemory.get(key) : null,
+      getItem: (key) => (testStorageMemory.has(key) ? testStorageMemory.get(key) : null),
       setItem: (key, value) => testStorageMemory.set(String(key), String(value)),
       removeItem: (key) => testStorageMemory.delete(String(key)),
       clear: () => testStorageMemory.clear()
@@ -77,7 +79,9 @@ function readStoredJson(key, fallback) {
     return value ? JSON.parse(value) : fallback;
   } catch (error) {
     console.warn(`Ignoring invalid local data for ${key}:`, error);
-    appStorage.removeItem(key);
+    try {
+      appStorage.removeItem(key);
+    } catch (_) {}
     return fallback;
   }
 }
@@ -90,7 +94,9 @@ let state = readStoredJson(STORAGE_KEY, {
   activeSubjectId: TEST_MODE ? "subj-test" : "subj-core",
   studentName: TEST_MODE ? "Test Student" : "Learner",
   studentGrade: TEST_MODE ? "" : "Computer Engineering & Informatics",
-  learningProfile: TEST_MODE ? createEmptyLearningProfile() : createSeedLearningProfile(),
+  learningProfile: TEST_MODE
+    ? (typeof createEmptyLearningProfile === "function" ? createEmptyLearningProfile() : {})
+    : (typeof createSeedLearningProfile === "function" ? createSeedLearningProfile() : {}),
   xp: 0,
   xpLog: [],
   evidenceLog: [],
@@ -140,6 +146,22 @@ const VALID_MODES = [
   "EXAM PREPARATION", "KNOWLEDGE RECOVERY", "REVISION"
 ];
 
+function safeNormalizeProfile(profile, options) {
+  return typeof normalizeLearningProfile === "function"
+    ? normalizeLearningProfile(profile, options)
+    : (profile && typeof profile === "object"
+        ? profile
+        : { academic_background: "", cognitive_style: "", explanation_preferences: "", learning_history: [] });
+}
+
+function safeNormalizeOnboarding(onboarding) {
+  return typeof normalizeOnboardingContext === "function"
+    ? normalizeOnboardingContext(onboarding)
+    : (onboarding && typeof onboarding === "object"
+        ? onboarding
+        : { age: "", country: "", weeklyCommittedHours: 0, commuteKmOneWay: 0, transportation: "none" });
+}
+
 function normalizeStoredState() {
   if (!Array.isArray(state.students)) state.students = [];
   state.mode = VALID_MODES.includes(state.mode) ? state.mode : "DEEP LEARNING";
@@ -147,25 +169,27 @@ function normalizeStoredState() {
   state.xp = Number.isFinite(Number(state.xp)) ? Math.max(0, Math.min(1000000, Math.floor(Number(state.xp)))) : 0;
   state.xpLog = Array.isArray(state.xpLog) ? state.xpLog : [];
   state.evidenceLog = Array.isArray(state.evidenceLog) ? state.evidenceLog : [];
-  state.learningProfile = normalizeLearningProfile(state.learningProfile, {
+  state.learningProfile = safeNormalizeProfile(state.learningProfile, {
     fallbackToSeed: !TEST_MODE && !state.students.length
   });
-  state.onboarding = normalizeOnboardingContext(state.onboarding);
+  state.onboarding = safeNormalizeOnboarding(state.onboarding);
+
   for (const student of state.students) {
     student.id = typeof student.id === "string" && student.id ? student.id : `student-${Date.now()}`;
     student.name = typeof student.name === "string" && student.name.trim() ? student.name.trim() : "Learner";
     student.grade = typeof student.grade === "string" ? student.grade : "";
     student.adaptiveLevel = ["beginner", "developing", "proficient", "advanced"].includes(student.adaptiveLevel)
       ? student.adaptiveLevel : "beginner";
-    student.learningProfile = normalizeLearningProfile(student.learningProfile, {
+    student.learningProfile = safeNormalizeProfile(student.learningProfile, {
       fallbackToSeed: !TEST_MODE && student.id === "student-default"
     });
-    student.onboarding = normalizeOnboardingContext(student.onboarding);
+    student.onboarding = safeNormalizeOnboarding(student.onboarding);
     student.weeklyPlan = student.weeklyPlan && typeof student.weeklyPlan === "object" ? student.weeklyPlan : null;
     student.xp = Number.isFinite(Number(student.xp)) ? Math.max(0, Math.min(1000000, Math.floor(Number(student.xp)))) : 0;
     student.xpLog = Array.isArray(student.xpLog) ? student.xpLog : [];
     student.evidenceLog = Array.isArray(student.evidenceLog) ? student.evidenceLog : [];
     student.subjects = Array.isArray(student.subjects) ? student.subjects : [];
+
     for (const subject of student.subjects) {
       subject.messages = Array.isArray(subject.messages) ? subject.messages : [];
       subject.notes = Array.isArray(subject.notes) ? subject.notes : [];
@@ -192,8 +216,8 @@ if (!Array.isArray(state.students) || !state.students.length) {
     name: state.studentName || (TEST_MODE ? "Test Student" : "Learner"),
     grade: state.studentGrade || (TEST_MODE ? "" : "Computer Engineering & Informatics"),
     adaptiveLevel: "beginner",
-    learningProfile: normalizeLearningProfile(state.learningProfile, { fallbackToSeed: !TEST_MODE }),
-    onboarding: normalizeOnboardingContext(state.onboarding),
+    learningProfile: safeNormalizeProfile(state.learningProfile, { fallbackToSeed: !TEST_MODE }),
+    onboarding: safeNormalizeOnboarding(state.onboarding),
     weeklyPlan: state.weeklyPlan || null,
     activeSubjectId: state.activeSubjectId,
     xp: Number(state.xp) || 0,
@@ -212,11 +236,11 @@ state.studentGrade = activeStudent.grade || "";
 state.adaptiveLevel = ["beginner", "developing", "proficient", "advanced"].includes(activeStudent.adaptiveLevel)
   ? activeStudent.adaptiveLevel
   : "beginner";
-state.learningProfile = normalizeLearningProfile(activeStudent.learningProfile, {
+state.learningProfile = safeNormalizeProfile(activeStudent.learningProfile, {
   fallbackToSeed: !TEST_MODE && activeStudent.id === "student-default"
 });
 activeStudent.learningProfile = state.learningProfile;
-state.onboarding = normalizeOnboardingContext(activeStudent.onboarding);
+state.onboarding = safeNormalizeOnboarding(activeStudent.onboarding);
 activeStudent.onboarding = state.onboarding;
 state.weeklyPlan = activeStudent.weeklyPlan || null;
 state.subjects = Array.isArray(activeStudent.subjects) ? activeStudent.subjects : [];
@@ -226,17 +250,6 @@ state.xpLog = Array.isArray(activeStudent.xpLog) ? activeStudent.xpLog : [];
 state.evidenceLog = Array.isArray(activeStudent.evidenceLog) ? activeStudent.evidenceLog : [];
 activeStudent.evidenceLog = state.evidenceLog;
 activeStudent.xpLog = state.xpLog;
-state.subjects.forEach((subject) => {
-  subject.totalUnits = Math.max(0, Number(subject.totalUnits) || 0);
-  subject.completedUnits = Math.min(subject.totalUnits, Math.max(0, Number(subject.completedUnits) || 0));
-  subject.unitLabel = ["pages", "slides", "lessons"].includes(subject.unitLabel) ? subject.unitLabel : "pages";
-  subject.messages = Array.isArray(subject.messages) ? subject.messages : [];
-  subject.notes = Array.isArray(subject.notes) ? subject.notes : [];
-  subject.concepts = Array.isArray(subject.concepts) ? subject.concepts : [];
-  subject.assessment = subject.assessment && typeof subject.assessment === "object"
-    ? subject.assessment : { status: "idle", type: "formative", history: [] };
-  if (!Array.isArray(subject.assessment.history)) subject.assessment.history = [];
-});
 
 let apiKeys = readStoredJson(API_KEY_STORAGE, {
   openai: "",
@@ -250,8 +263,8 @@ let chatAttachments = [];
 
 function saveState() {
   activeStudent = state.students.find((student) => student.id === state.activeStudentId) || activeStudent;
-  state.learningProfile = normalizeLearningProfile(state.learningProfile);
-  state.onboarding = normalizeOnboardingContext(state.onboarding);
+  state.learningProfile = safeNormalizeProfile(state.learningProfile);
+  state.onboarding = safeNormalizeOnboarding(state.onboarding);
   Object.assign(activeStudent, {
     name: state.studentName,
     grade: state.studentGrade,
@@ -273,6 +286,10 @@ async function cleanupTestEnvironment() {
     throw new Error("Refusing to clean up: application is not in isolated test mode.");
   }
   appStorage.clear();
+  const emptyProfile = typeof createEmptyLearningProfile === "function"
+    ? createEmptyLearningProfile()
+    : { academic_background: "", cognitive_style: "", explanation_preferences: "", learning_history: [] };
+
   state.language = "en";
   state.provider = "demo";
   state.mode = "DEEP LEARNING";
@@ -281,8 +298,8 @@ async function cleanupTestEnvironment() {
   state.studentName = "Test Student";
   state.studentGrade = "Fictional test grade";
   state.adaptiveLevel = "beginner";
-  state.learningProfile = createEmptyLearningProfile();
-  state.onboarding = normalizeOnboardingContext({});
+  state.learningProfile = emptyProfile;
+  state.onboarding = safeNormalizeOnboarding({});
   state.weeklyPlan = null;
   state.xp = 0;
   state.xpLog = [];
@@ -292,8 +309,8 @@ async function cleanupTestEnvironment() {
     name: "Test Student",
     grade: "Fictional test grade",
     adaptiveLevel: "beginner",
-    learningProfile: createEmptyLearningProfile(),
-    onboarding: normalizeOnboardingContext({}),
+    learningProfile: emptyProfile,
+    onboarding: safeNormalizeOnboarding({}),
     weeklyPlan: null,
     activeSubjectId: "subj-test",
     xp: 0,
@@ -325,9 +342,8 @@ async function cleanupTestEnvironment() {
   state.subjects = state.students[0].subjects;
   state.activeSubjectId = "subj-test";
   activeStudent = state.students[0];
-  state.students[0].evidenceLog = [];
-  state.students[0].xpLog = [];
   saveState();
+
   await new Promise((resolve) => {
     if (!window.indexedDB) {
       resolve();
@@ -344,9 +360,9 @@ async function cleanupTestEnvironment() {
 function getActiveSubject() {
   return state.subjects.find((s) => s.id === state.activeSubjectId) || state.subjects[0] || {
     id: null,
-    name: t("noCourse"),
-    level: state.studentGrade || t("notSet"),
-    goal: t("createCourseFirst"),
+    name: tr("noCourse"),
+    level: state.studentGrade || tr("notSet"),
+    goal: tr("createCourseFirst"),
     concepts: [],
     messages: [],
     notes: [],
@@ -358,6 +374,7 @@ function getActiveSubject() {
 
 function initLanguages() {
   const select = document.getElementById("languageSelect");
+  if (!select) return;
   select.innerHTML = "";
   WORLD_LANGUAGES.forEach((l) => {
     if (l.code === "he" || l.code === "iw") return;
@@ -375,7 +392,7 @@ function applyLangDirection(code) {
   document.documentElement.lang = lang.code;
   document.documentElement.dir = lang.dir;
   document.querySelectorAll("[data-i18n]").forEach((element) => {
-    const translated = t(element.dataset.i18n);
+    const translated = tr(element.dataset.i18n);
     const textNode = Array.from(element.childNodes).find((node) =>
       node.nodeType === Node.TEXT_NODE && node.textContent.trim()
     );
@@ -383,61 +400,75 @@ function applyLangDirection(code) {
     else if (!element.children.length) element.textContent = translated;
   });
   document.querySelectorAll("[data-i18n-placeholder]").forEach((element) => {
-    element.placeholder = t(element.dataset.i18nPlaceholder);
+    element.placeholder = tr(element.dataset.i18nPlaceholder);
   });
   document.querySelectorAll("#learningModeSelect option[data-i18n], #aiTaskSelect option[data-i18n]").forEach((option) => {
-    option.textContent = t(option.dataset.i18n);
+    option.textContent = tr(option.dataset.i18n);
   });
-  document.title = t("appTitle");
+  document.title = tr("appTitle");
 }
 
-document.getElementById("languageSelect").addEventListener("change", (e) => {
+document.getElementById("languageSelect")?.addEventListener("change", (e) => {
   state.language = e.target.value;
   saveState();
   applyLangDirection(state.language);
   renderAll();
 });
 
-document.getElementById("aiProviderSelect").value = state.provider;
-document.getElementById("aiProviderSelect").addEventListener("change", (e) => {
-  state.provider = e.target.value;
-  saveState();
-});
+const providerSelect = document.getElementById("aiProviderSelect");
+if (providerSelect) {
+  providerSelect.value = state.provider;
+  providerSelect.addEventListener("change", (e) => {
+    state.provider = e.target.value;
+    saveState();
+  });
+}
 
-document.getElementById("aiTaskSelect").value = state.aiTask;
-document.getElementById("aiTaskSelect").addEventListener("change", (e) => {
-  const routed = routeTask({ taskType: e.target.value });
-  state.aiTask = routed === "summarize" ? "tutor" : routed;
-  saveState();
-});
+const taskSelectInit = document.getElementById("aiTaskSelect");
+if (taskSelectInit) {
+  taskSelectInit.value = state.aiTask;
+  taskSelectInit.addEventListener("change", (e) => {
+    const routed = typeof routeTask === "function" ? routeTask({ taskType: e.target.value }) : e.target.value;
+    state.aiTask = routed === "summarize" ? "tutor" : routed;
+    saveState();
+  });
+}
 
-document.getElementById("learningModeSelect").value = state.mode;
-document.getElementById("learningModeSelect").addEventListener("change", (e) => {
-  const activeSubject = getActiveSubject();
-  if (getActiveAssessment(activeSubject).status === "active") {
-    interruptSummativeAssessment(activeSubject, "learning mode changed");
-  }
-  state.mode = e.target.value;
-  saveState();
-});
+const modeSelectInit = document.getElementById("learningModeSelect");
+if (modeSelectInit) {
+  modeSelectInit.value = state.mode;
+  modeSelectInit.addEventListener("change", (e) => {
+    const activeSubject = getActiveSubject();
+    if (getActiveAssessment(activeSubject).status === "active") {
+      interruptSummativeAssessment(activeSubject, "learning mode changed");
+    }
+    state.mode = e.target.value;
+    saveState();
+  });
+}
 
 function renderSubjects() {
   const list = document.getElementById("subjectList");
+  if (!list) return;
   list.innerHTML = "";
   state.subjects.forEach((s) => {
     const li = document.createElement("li");
     li.className = `subject-item ${s.id === state.activeSubjectId ? "active" : ""}`;
     li.innerHTML = `
       <div class="subject-info">
-        <span class="subject-dot" style="background:${s.color}"></span>
+        <span class="subject-dot" style="background:${escapeHtml(s.color || "#8b78ff")}"></span>
         <span>${escapeHtml(s.name)}</span>
       </div>
-      ${state.subjects.length > 1 ? `<button class="delete-subj-btn" data-id="${s.id}">✕</button>` : ""}
+      ${state.subjects.length > 1 ? `<button type="button" class="delete-subj-btn" data-id="${escapeHtml(s.id)}">✕</button>` : ""}
     `;
     li.addEventListener("click", (e) => {
-      if (e.target.classList.contains("delete-subj-btn")) {
+      const delBtn = e.target.closest(".delete-subj-btn");
+      if (delBtn) {
+        e.stopPropagation();
         state.subjects = state.subjects.filter((item) => item.id !== s.id);
-        if (state.activeSubjectId === s.id) state.activeSubjectId = state.subjects[0].id;
+        if (state.activeSubjectId === s.id) {
+          state.activeSubjectId = state.subjects[0] ? state.subjects[0].id : null;
+        }
         saveState();
         renderAll();
         return;
@@ -456,19 +487,24 @@ function renderSubjects() {
 
 function renderProgressSidebar() {
   const subj = getActiveSubject();
-  document.getElementById("xpLedgerBox").innerHTML = `
-    <div>Total learning points (XP): <strong>${state.xp}</strong></div>
-    <div class="muted-text">Current mode: ${state.mode}</div>
-  `;
+  const xpBox = document.getElementById("xpLedgerBox");
+  if (xpBox) {
+    xpBox.innerHTML = `
+      <div>Total learning points (XP): <strong>${state.xp}</strong></div>
+      <div class="muted-text">Current mode: ${escapeHtml(state.mode)}</div>
+    `;
+  }
 
   const kList = document.getElementById("knowledgeStatesList");
-  kList.innerHTML = "";
-  (subj.concepts || []).forEach((c) => {
-    const div = document.createElement("div");
-    div.className = "k-pill";
-    div.innerHTML = `<span>${escapeHtml(c.name)}</span><strong>${c.state} (L${c.evidenceLevel})</strong>`;
-    kList.appendChild(div);
-  });
+  if (kList) {
+    kList.innerHTML = "";
+    (subj.concepts || []).forEach((c) => {
+      const div = document.createElement("div");
+      div.className = "k-pill";
+      div.innerHTML = `<span>${escapeHtml(c.name)}</span><strong>${escapeHtml(c.state)} (L${Number(c.evidenceLevel) || 0})</strong>`;
+      kList.appendChild(div);
+    });
+  }
 }
 
 function renderDashboard() {
@@ -477,8 +513,8 @@ function renderDashboard() {
   );
   const activeSubject = getActiveSubject();
   const evidenceCounts = [0, 0, 0, 0, 0];
-  const totalUnits = state.subjects.reduce((sum, subject) => sum + subject.totalUnits, 0);
-  const completedUnits = state.subjects.reduce((sum, subject) => sum + subject.completedUnits, 0);
+  const totalUnits = state.subjects.reduce((sum, subject) => sum + (Number(subject.totalUnits) || 0), 0);
+  const completedUnits = state.subjects.reduce((sum, subject) => sum + (Number(subject.completedUnits) || 0), 0);
   const completedCourses = state.subjects.filter((subject) =>
     subject.totalUnits > 0 && subject.completedUnits >= subject.totalUnits
   ).length;
@@ -490,65 +526,90 @@ function renderDashboard() {
 
   const now = new Date();
   const greetingKey = now.getHours() < 12 ? "greetingMorning" : now.getHours() < 17 ? "greetingAfternoon" : "greetingEvening";
-  const displayName = state.studentName === "Learner" ? t("learner") : state.studentName;
-  document.getElementById("dashboardGreeting").textContent = t(greetingKey);
-  document.getElementById("dashboardStudent").textContent = displayName || t("learner");
-  document.getElementById("dashboardDate").textContent =
-    now.toLocaleDateString(state.language || "en", { weekday: "long", month: "long", day: "numeric" }).toUpperCase();
-  document.getElementById("dashboardXp").textContent = state.xp.toLocaleString();
-  document.getElementById("dashboardUnitsDone").textContent = completedUnits.toLocaleString();
-  document.getElementById("dashboardOverallProgress").textContent =
-    totalUnits ? `${Math.round(completedUnits / totalUnits * 100)}%` : t("notTracked");
-  document.getElementById("dashboardCompletedCourses").textContent = completedCourses;
-  document.getElementById("dashboardActiveSubject").textContent = activeSubject.name;
-  document.getElementById("dashboardActiveGoal").textContent = activeSubject.goal || activeSubject.level;
-  document.getElementById("dashboardLearningMode").textContent = t(`mode_${state.mode}`);
-  document.getElementById("sidebarProfileName").textContent = displayName || t("learner");
-  document.getElementById("sidebarProfileLevel").textContent =
-    `${state.studentGrade || activeSubject.level || t("yourLearningSpace")} · ${t(`aiLevel_${state.adaptiveLevel}`)}`;
-  document.getElementById("mobileProfileName").textContent = displayName || t("learner");
+  const displayName = state.studentName === "Learner" ? tr("learner") : state.studentName;
+
+  const setText = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+
+  setText("dashboardGreeting", tr(greetingKey));
+  setText("dashboardStudent", displayName || tr("learner"));
+  setText(
+    "dashboardDate",
+    now.toLocaleDateString(state.language || "en", { weekday: "long", month: "long", day: "numeric" }).toUpperCase()
+  );
+  setText("dashboardXp", state.xp.toLocaleString());
+  setText("dashboardUnitsDone", completedUnits.toLocaleString());
+  setText("dashboardOverallProgress", totalUnits ? `${Math.round((completedUnits / totalUnits) * 100)}%` : tr("notTracked"));
+  setText("dashboardCompletedCourses", completedCourses);
+  setText("dashboardActiveSubject", activeSubject.name);
+  setText("dashboardActiveGoal", activeSubject.goal || activeSubject.level);
+  setText("dashboardLearningMode", tr(`mode_${state.mode}`));
+  setText("sidebarProfileName", displayName || tr("learner"));
+  setText(
+    "sidebarProfileLevel",
+    `${state.studentGrade || activeSubject.level || tr("yourLearningSpace")} · ${tr(`aiLevel_${state.adaptiveLevel}`)}`
+  );
+  setText("mobileProfileName", displayName || tr("learner"));
 
   const maxEvidenceCount = Math.max(1, ...evidenceCounts);
-  document.getElementById("evidenceChart").innerHTML = evidenceCounts.map((count, level) => `
-    <div class="evidence-column">
-      <span class="evidence-count">${count}</span>
-      <div class="evidence-bar-track">      <div class="evidence-bar level-${level}" style="height:${count ? Math.max(8, (count / maxEvidenceCount) * 100) : 0}%"></div></div>
-      <span class="evidence-label">Level ${level}</span>
-    </div>
-  `).join("");
+  const chartEl = document.getElementById("evidenceChart");
+  if (chartEl) {
+    chartEl.innerHTML = evidenceCounts.map((count, level) => `
+      <div class="evidence-column">
+        <span class="evidence-count">${count}</span>
+        <div class="evidence-bar-track">
+          <div class="evidence-bar level-${level}" style="height:${count ? Math.max(8, (count / maxEvidenceCount) * 100) : 0}%"></div>
+        </div>
+        <span class="evidence-label">Level ${level}</span>
+      </div>
+    `).join("");
+  }
 
-  document.getElementById("dashboardCourseList").innerHTML = state.subjects.length
-    ? state.subjects.map((subject) => {
-        const concepts = subject.concepts || [];
-        const progress = subject.totalUnits ? Math.round(subject.completedUnits / subject.totalUnits * 100) : null;
-        const subjectColor = /^#[0-9a-f]{6}$/i.test(subject.color) ? subject.color : "#8b78ff";
-        return `
-          <div class="course-entry">
-            <button class="course-row ${subject.id === activeSubject.id ? "selected" : ""}" data-subject-id="${escapeHtml(subject.id)}">
-              <span class="course-icon" style="--course-color:${subjectColor}">${escapeHtml(subject.name.slice(0, 1).toUpperCase())}</span>
-              <span class="course-info"><strong>${escapeHtml(subject.name)}</strong><span>${subject.totalUnits ? `${subject.completedUnits}/${subject.totalUnits} ${t(subject.unitLabel || "pages")}` : t("notTracked")} · ${concepts.length} ${t(concepts.length === 1 ? "concept" : "concepts")}</span><span class="course-progress"><i style="width:${progress || 0}%"></i></span></span>
-              <span class="course-percent">${progress === null ? "—" : `${progress}%`}</span>
-            </button>
-            <button class="course-progress-manage" data-manage-course="${escapeHtml(subject.id)}" aria-label="${t("updateCourseProgress")}">✎</button>
-          </div>
-        `;
-      }).join("")
-    : `<p class="empty-state">${t("emptyCourses")}</p>`;
+  const courseListEl = document.getElementById("dashboardCourseList");
+  if (courseListEl) {
+    courseListEl.innerHTML = state.subjects.length
+      ? state.subjects.map((subject) => {
+          const concepts = subject.concepts || [];
+          const progress = subject.totalUnits ? Math.round((subject.completedUnits / subject.totalUnits) * 100) : null;
+          const subjectColor = /^#[0-9a-f]{6}$/i.test(subject.color) ? subject.color : "#8b78ff";
+          return `
+            <div class="course-entry">
+              <button type="button" class="course-row ${subject.id === activeSubject.id ? "selected" : ""}" data-subject-id="${escapeHtml(subject.id)}">
+                <span class="course-icon" style="--course-color:${subjectColor}">${escapeHtml(subject.name.slice(0, 1).toUpperCase())}</span>
+                <span class="course-info">
+                  <strong>${escapeHtml(subject.name)}</strong>
+                  <span>${subject.totalUnits ? `${subject.completedUnits}/${subject.totalUnits} ${tr(subject.unitLabel || "pages")}` : tr("notTracked")} · ${concepts.length} ${tr(concepts.length === 1 ? "concept" : "concepts")}</span>
+                  <span class="course-progress"><i style="width:${progress || 0}%"></i></span>
+                </span>
+                <span class="course-percent">${progress === null ? "—" : `${progress}%`}</span>
+              </button>
+              <button type="button" class="course-progress-manage" data-manage-course="${escapeHtml(subject.id)}" aria-label="${tr("updateCourseProgress")}">✎</button>
+            </div>
+          `;
+        }).join("")
+      : `<p class="empty-state">${tr("emptyCourses")}</p>`;
+  }
 
   const allReviewConcepts = allConcepts.filter((concept) =>
     ["DEVELOPING", "PRACTICING", "REQUIRES REVIEW"].includes(concept.state)
   );
   const reviewConcepts = allReviewConcepts.slice(0, 3);
-  document.getElementById("reviewCount").textContent = allReviewConcepts.length;
-  document.getElementById("dashboardReviewList").innerHTML = reviewConcepts.length
-    ? reviewConcepts.map((concept) => `
-        <div class="review-row">
-          <span class="review-check">↻</span>
-          <div><strong>${escapeHtml(concept.name)}</strong><small>${escapeHtml(concept.subjectName)} · ${escapeHtml(concept.state)}</small></div>
-          <span class="review-level">L${Math.max(0, Math.min(4, Number(concept.evidenceLevel) || 0))}</span>
-        </div>
-      `).join("")
-    : `<p class="empty-state">${t("noReviews")}</p>`;
+  setText("reviewCount", allReviewConcepts.length);
+
+  const reviewListEl = document.getElementById("dashboardReviewList");
+  if (reviewListEl) {
+    reviewListEl.innerHTML = reviewConcepts.length
+      ? reviewConcepts.map((concept) => `
+          <div class="review-row">
+            <span class="review-check">↻</span>
+            <div><strong>${escapeHtml(concept.name)}</strong><small>${escapeHtml(concept.subjectName)} · ${escapeHtml(concept.state)}</small></div>
+            <span class="review-level">L${Math.max(0, Math.min(4, Number(concept.evidenceLevel) || 0))}</span>
+          </div>
+        `).join("")
+      : `<p class="empty-state">${tr("noReviews")}</p>`;
+  }
 }
 
 function getActiveAssessment(subject = getActiveSubject()) {
@@ -597,26 +658,31 @@ function renderChat() {
   const summativeActive = getActiveAssessment(subj).status === "active" &&
     getActiveAssessment(subj).type === "summative";
   const chatLocked = !hasActiveCourse || isAiThinking || summativeActive;
-  document.getElementById("currentSubjectTitle").textContent = subj.name;
-  document.getElementById("currentSubjectDesc").textContent = t("subjectDescription", {
-    level: subj.level,
-    goal: subj.goal
-  });
+
+  const titleEl = document.getElementById("currentSubjectTitle");
+  if (titleEl) titleEl.textContent = subj.name;
+
+  const descEl = document.getElementById("currentSubjectDesc");
+  if (descEl) descEl.textContent = tr("subjectDescription", { level: subj.level, goal: subj.goal });
 
   const taskSelect = document.getElementById("aiTaskSelect");
   if (taskSelect) taskSelect.value = state.aiTask;
 
   const box = document.getElementById("chatBox");
-  document.getElementById("userPromptInput").disabled = chatLocked;
-  document.getElementById("sendPromptBtn").disabled = chatLocked;
+  const promptInput = document.getElementById("userPromptInput");
+  const sendBtn = document.getElementById("sendPromptBtn");
+  if (promptInput) promptInput.disabled = chatLocked;
+  if (sendBtn) sendBtn.disabled = chatLocked;
+  if (!box) return;
+
   box.innerHTML = "";
   (subj.messages || []).forEach((m, idx) => {
     const div = document.createElement("div");
     div.className = `msg ${m.role}${idx === subj.messages.length - 1 ? " msg-enter" : ""}`;
     div.innerHTML = `
       <div class="msg-meta">
-        <span>${m.role === "user" ? t("studentRole") : escapeHtml(m.provider)}</span>
-        ${m.role === "ai" ? `<button class="save-reply-btn" data-idx="${idx}">${t("saveAsNote")}</button>` : ""}
+        <span>${m.role === "user" ? tr("studentRole") : escapeHtml(m.provider)}</span>
+        ${m.role === "ai" ? `<button type="button" class="save-reply-btn" data-idx="${idx}">${tr("saveAsNote")}</button>` : ""}
       </div>
       <div>${escapeHtml(m.text)}</div>
       ${Array.isArray(m.attachments) && m.attachments.length
@@ -624,44 +690,47 @@ function renderChat() {
         : ""}
       ${m.progressProposal ? `
         <div class="progress-suggestion">
-          <strong>${t("progressProposal")}: ${escapeHtml(m.progressProposal.concept)}</strong>
+          <strong>${tr("progressProposal")}: ${escapeHtml(m.progressProposal.concept)}</strong>
           <span>${escapeHtml(m.progressProposal.state)} · L${m.progressProposal.evidenceLevel}</span>
-          <small>${t("independentEvidenceCount", { count: m.progressProposal.independentEvidenceCount })}</small>
+          <small>${tr("independentEvidenceCount", { count: m.progressProposal.independentEvidenceCount })}</small>
           <small>${escapeHtml(m.progressProposal.evidence)}</small>
           <small>${escapeHtml(m.progressProposal.reason)}</small>
           ${m.progressApplied
-            ? `<small>${t("automaticProgressUpdate", {
+            ? `<small>${tr("automaticProgressUpdate", {
                 xp: m.progressProposal.xpDelta,
-                units: m.progressProposal.completedUnits == null ? t("notTracked") : m.progressProposal.completedUnits,
-                level: t(`aiLevel_${m.progressProposal.adaptiveLevel}`)
+                units: m.progressProposal.completedUnits == null ? tr("notTracked") : m.progressProposal.completedUnits,
+                level: tr(`aiLevel_${m.progressProposal.adaptiveLevel}`)
               })}</small>`
-            : `<small class="progress-proposal-error">${t("progressProposalUnreadable")}</small>`}
+            : `<small class="progress-proposal-error">${tr("progressProposalUnreadable")}</small>`}
         </div>
       ` : ""}
       ${m.progressProposalError && !m.progressProposal
-        ? `<small class="progress-proposal-error">${t("progressProposalUnreadable")}</small>`
+        ? `<small class="progress-proposal-error">${tr("progressProposalUnreadable")}</small>`
         : ""}
     `;
     box.appendChild(div);
   });
+
   if (isAiThinking) {
     const indicator = document.createElement("div");
     indicator.className = "msg ai typing-indicator";
     indicator.setAttribute("role", "status");
-    indicator.setAttribute("aria-label", t("assistantThinking"));
+    indicator.setAttribute("aria-label", tr("assistantThinking"));
     indicator.innerHTML = "<span></span><span></span><span></span>";
     box.appendChild(indicator);
   }
+
   if (!subj.messages || !subj.messages.length) {
     const empty = document.createElement("p");
     empty.className = "empty-state";
-    empty.textContent = hasActiveCourse ? t("emptyChat") : t("addCourseFirstTutor");
+    empty.textContent = hasActiveCourse ? tr("emptyChat") : tr("addCourseFirstTutor");
     box.appendChild(empty);
   }
 
   box.querySelectorAll(".save-reply-btn").forEach((btn) => {
     btn.onclick = () => {
-      const msg = subj.messages[btn.dataset.idx];
+      const msg = subj.messages[Number(btn.dataset.idx)];
+      if (!msg) return;
       subj.notes.unshift({
         id: "n-" + Date.now(),
         title: `Saved explanation (${new Date().toLocaleTimeString()})`,
@@ -678,22 +747,24 @@ function renderChat() {
 }
 
 async function buildActiveTaskConfig(taskOrOptions = {}) {
+  if (typeof buildTaskConfig !== "function") {
+    return { systemInstruction: "", generationConfig: {} };
+  }
   const opts = typeof taskOrOptions === "string" ? { taskType: taskOrOptions } : (taskOrOptions || {});
-  const routedTask = routeTask({
-    taskType: opts.taskType || state.aiTask,
-    isCodeReview: Boolean(opts.isCodeReview),
-    isSessionEnd: Boolean(opts.isSessionEnd)
-  });
+  const routedTask = typeof routeTask === "function"
+    ? routeTask({
+        taskType: opts.taskType || state.aiTask,
+        isCodeReview: Boolean(opts.isCodeReview),
+        isSessionEnd: Boolean(opts.isSessionEnd)
+      })
+    : (opts.taskType || state.aiTask);
   const subj = getActiveSubject();
   const lang = WORLD_LANGUAGES.find((l) => l.code === state.language) || WORLD_LANGUAGES[0];
 
   if (routedTask === "verify" || routedTask === "summarize") {
     return buildTaskConfig({
       taskType: routedTask,
-      sessionContext: {
-        subjectName: subj.name,
-        mode: state.mode
-      },
+      sessionContext: { subjectName: subj.name, mode: state.mode },
       targetLanguage: lang.name
     });
   }
@@ -719,14 +790,14 @@ async function buildActiveTaskConfig(taskOrOptions = {}) {
     });
   }
 
-  const authNotes = subj.notes
+  const authNotes = (subj.notes || [])
     .map((n) => `[${n.authoritative ? "PRIMARY" : "NOTE"}] ${n.title}: ${n.content}`)
     .join("\n");
-  const courseMaterial = await getCourseMaterialText(subj);
+  const courseMaterial = typeof getCourseMaterialText === "function" ? await getCourseMaterialText(subj) : "";
 
   return buildTaskConfig({
     taskType: "tutor",
-    profile: normalizeLearningProfile(state.learningProfile),
+    profile: safeNormalizeProfile(state.learningProfile),
     onboarding: state.onboarding,
     planner: state.weeklyPlan,
     sessionContext: {
@@ -746,11 +817,11 @@ async function buildActiveTaskConfig(taskOrOptions = {}) {
 
 async function buildSystemPrompt(taskOrOptions = {}) {
   const config = await buildActiveTaskConfig(taskOrOptions);
-  return config.systemInstruction;
+  return config.systemInstruction || "";
 }
 
-function buildConversationHistory(subj) {
-  return (subj.messages || [])
+function buildConversationHistory(subj, currentUserMessage = null) {
+  const base = (subj.messages || [])
     .filter((message) =>
       message.role === "user" ||
       (message.role === "ai" && message.provider !== "AuraLearn System")
@@ -761,6 +832,11 @@ function buildConversationHistory(subj) {
         ? `${message.text}\n\n${message.attachmentContext.join("\n\n")}`
         : message.text
     }));
+
+  if (currentUserMessage && !base.some((m) => m.role === "user" && m.content === currentUserMessage.content)) {
+    base.push(currentUserMessage);
+  }
+  return base;
 }
 
 async function readAIResponse(response, provider) {
@@ -808,6 +884,7 @@ function extractProgressProposal(reply) {
   const evidence = typeof proposal.evidence === "string" ? proposal.evidence.trim().slice(0, 500) : "";
   const reason = typeof proposal.reason === "string" ? proposal.reason.trim().slice(0, 500) : "";
   const adaptiveLevel = typeof proposal.adaptiveLevel === "string" ? proposal.adaptiveLevel.trim().toLowerCase() : "";
+
   if (
     !concept ||
     !validStates.includes(stateName) ||
@@ -820,11 +897,10 @@ function extractProgressProposal(reply) {
   ) {
     return { text, proposal: null, invalid: true };
   }
+
   return {
     text,
-    proposal: {
-      concept, state: stateName, evidenceLevel, independentEvidence, evidence, reason, adaptiveLevel
-    },
+    proposal: { concept, state: stateName, evidenceLevel, independentEvidence, evidence, reason, adaptiveLevel },
     invalid: false
   };
 }
@@ -845,6 +921,7 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
     .toLocaleLowerCase();
   const evidenceSignature = normalizeEvidenceText(userText || proposal.evidence);
   if (!evidenceSignature) return false;
+
   if (assessmentContext?.status === "active" && assessmentContext.type === "summative") {
     proposal.independentEvidence = false;
   }
@@ -862,12 +939,14 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
     reason: proposal.reason,
     createdAt: new Date().toISOString()
   };
+
   const repeatedEvidence = state.evidenceLog.some((item) =>
     item.subjectId === subj.id &&
     item.concept === normalizedName &&
     normalizeEvidenceText(item.signature || item.evidence || "") === evidenceSignature
   );
   if (repeatedEvidence) return false;
+
   state.evidenceLog.push(evidenceRecord);
   const independentSignatures = new Set(
     state.evidenceLog
@@ -877,27 +956,30 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
   );
   const independentCount = independentSignatures.size;
 
-  // v3.4 Knowledge Model & Spaced Repetition: strict transitions without single-mistake mastery loss or assisted inflation.
   if (!Array.isArray(subj.concepts)) subj.concepts = [];
   const concept = existingConcept || { name: proposal.concept, state: "UNKNOWN", evidenceLevel: 0 };
   const isSummative = assessmentContext?.status === "active" && assessmentContext.type === "summative";
   const assisted = !proposal.independentEvidence;
-  const transition = transitionConceptState({
-    currentState: concept.state,
-    currentEvidenceLevel: concept.evidenceLevel,
-    independentCount,
-    proposedState: proposal.state,
-    proposedEvidenceLevel: proposal.evidenceLevel,
-    assisted,
-    isSummative,
-    isolatedMistake: concept.state === "MASTERED" && ["DEVELOPING", "UNKNOWN"].includes(proposal.state)
-  });
+
+  const transition = typeof transitionConceptState === "function"
+    ? transitionConceptState({
+        currentState: concept.state,
+        currentEvidenceLevel: concept.evidenceLevel,
+        independentCount,
+        proposedState: proposal.state,
+        proposedEvidenceLevel: proposal.evidenceLevel,
+        assisted,
+        isSummative,
+        isolatedMistake: concept.state === "MASTERED" && ["DEVELOPING", "UNKNOWN"].includes(proposal.state)
+      })
+    : { state: proposal.state, evidenceLevel: proposal.evidenceLevel, downgraded: false };
 
   concept.state = transition.state;
   concept.evidenceLevel = transition.evidenceLevel;
   concept.independentEvidenceCount = independentCount;
   concept.evidenceHistory = Array.isArray(concept.evidenceHistory) ? concept.evidenceHistory : [];
   concept.evidenceHistory.push(evidenceRecord.id);
+
   const reviewOutcome = transition.downgraded || ["UNKNOWN", "DEVELOPING"].includes(transition.state)
     ? "failed"
     : proposal.evidenceLevel >= 4
@@ -905,32 +987,40 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
       : proposal.evidenceLevel >= 3
         ? "confident"
         : "hesitation";
-  concept.reviewSchedule = computeNextReviewSchedule({
-    intervalIndex: concept.reviewSchedule?.intervalIndex || 0,
-    outcome: reviewOutcome,
-    assisted: assisted || isSummative
-  });
+
+  if (typeof computeNextReviewSchedule === "function") {
+    concept.reviewSchedule = computeNextReviewSchedule({
+      intervalIndex: concept.reviewSchedule?.intervalIndex || 0,
+      outcome: reviewOutcome,
+      assisted: assisted || isSummative
+    });
+  }
   if (!existingConcept) subj.concepts.push(concept);
 
-  // XP is computed locally and is idempotent per evidence record; model-supplied XP is ignored.
   const rewardTier = proposal.evidenceLevel >= 4 ? 4 : proposal.evidenceLevel >= 3 ? 3 : 0;
   const rewardId = `mastery-reward:${subj.id}:${normalizedName}:level${rewardTier}`;
   const xpAmount = proposal.evidenceLevel >= 4 ? 20 : proposal.evidenceLevel >= 3 ? 10 : 0;
-  const xpResult = awardSessionXp({
-    xp: state.xp,
-    xpLog: state.xpLog,
-    rewardId,
-    amount: xpAmount,
-    independent: proposal.independentEvidence && !isSummative,
-    createdAt: evidenceRecord.createdAt
-  });
-  state.xp = xpResult.xp;
-  state.xpLog = xpResult.xpLog;
-  const earnedXp = xpResult.awarded;
+
+  let earnedXp = 0;
+  if (typeof awardSessionXp === "function") {
+    const xpResult = awardSessionXp({
+      xp: state.xp,
+      xpLog: state.xpLog,
+      rewardId,
+      amount: xpAmount,
+      independent: proposal.independentEvidence && !isSummative,
+      createdAt: evidenceRecord.createdAt
+    });
+    state.xp = xpResult.xp;
+    state.xpLog = xpResult.xpLog;
+    earnedXp = xpResult.awarded;
+  }
+
   state.adaptiveLevel = proposal.adaptiveLevel;
   saveState();
   renderProgressSidebar();
   renderDashboard();
+
   proposal.state = transition.state;
   proposal.independentEvidenceCount = independentCount;
   proposal.xpDelta = earnedXp;
@@ -966,10 +1056,13 @@ async function callAI(userInput, attachments = [], options = {}) {
   const subj = getActiveSubject();
   const lang = WORLD_LANGUAGES.find((l) => l.code === state.language) || WORLD_LANGUAGES[0];
   const provider = state.provider;
-  const activeTaskType = routeTask({ taskType: options.taskType || state.aiTask });
+  const activeTaskType = typeof routeTask === "function"
+    ? routeTask({ taskType: options.taskType || state.aiTask })
+    : (options.taskType || state.aiTask);
   const mediaAttachments = attachments.filter((attachment) => attachment.media);
+
   if (mediaAttachments.length && provider !== "gemini") {
-    throw new Error(t("mediaRequiresGemini"));
+    throw new Error(tr("mediaRequiresGemini"));
   }
 
   if (provider === "demo") {
@@ -984,15 +1077,13 @@ Your message was received: "${userInput.slice(0, 90)}"
 For an actual adaptive response, select an external provider and add its API key in Settings.`;
   }
 
-
-
   if (window.location.protocol === "file:") {
     throw new Error("Connecting to an external provider requires running the app through localhost or HTTPS, not opening the HTML file directly.");
   }
 
   const taskConfig = await buildActiveTaskConfig({ taskType: activeTaskType });
-  const sysPrompt = taskConfig.systemInstruction;
-  const history = buildConversationHistory(subj);
+  const sysPrompt = taskConfig.systemInstruction || "";
+  const history = buildConversationHistory(subj, { role: "user", content: userInput });
 
   if (provider === "openai") {
     if (!apiKeys.openai) throw new Error("Enter your OpenAI API key in Settings.");
@@ -1001,10 +1092,7 @@ For an actual adaptive response, select an external provider and add its API key
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKeys.openai}` },
       body: JSON.stringify({
         model: "gpt-4o-mini",
-        messages: [
-          { role: "system", content: sysPrompt },
-          ...history
-        ]
+        messages: [{ role: "system", content: sysPrompt }, ...history]
       })
     });
     const d = await readAIResponse(r, "OpenAI");
@@ -1024,13 +1112,21 @@ For an actual adaptive response, select an external provider and add its API key
           : [])
       ]
     }));
-    const geminiPayload = buildGeminiGenerateContentPayload({
-      systemInstructionText: sysPrompt,
-      contents: geminiContents,
-      generationConfig: taskConfig.generationConfig
-    });
+
+    const geminiPayload = typeof buildGeminiGenerateContentPayload === "function"
+      ? buildGeminiGenerateContentPayload({
+          systemInstructionText: sysPrompt,
+          contents: geminiContents,
+          generationConfig: taskConfig.generationConfig
+        })
+      : {
+          system_instruction: { parts: [{ text: sysPrompt }] },
+          contents: geminiContents,
+          ...(taskConfig.generationConfig ? { generationConfig: taskConfig.generationConfig } : {})
+        };
+
     const r = await fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKeys.gemini}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKeys.gemini)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1038,7 +1134,7 @@ For an actual adaptive response, select an external provider and add its API key
       }
     );
     const d = await readAIResponse(r, "Gemini");
-    return requireAIText(d.candidates?.[0]?.content?.parts?.map((part) => part.text).join(""), "Gemini");
+    return requireAIText(d.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join(""), "Gemini");
   }
 
   if (provider === "claude") {
@@ -1099,8 +1195,10 @@ For an actual adaptive response, select an external provider and add its API key
 }
 
 function updateChatAttachmentStatus() {
-  document.getElementById("chatAttachmentNames").textContent = chatAttachments.map((file) => file.name).join(", ");
-  document.getElementById("clearChatFilesBtn").hidden = !chatAttachments.length;
+  const namesEl = document.getElementById("chatAttachmentNames");
+  const clearBtn = document.getElementById("clearChatFilesBtn");
+  if (namesEl) namesEl.textContent = chatAttachments.map((file) => file.name).join(", ");
+  if (clearBtn) clearBtn.hidden = !chatAttachments.length;
 }
 
 function bytesToBase64(bytes) {
@@ -1117,7 +1215,7 @@ async function prepareChatAttachments(files) {
   const context = [];
   let remainingTextLength = MAX_COURSE_TEXT_LENGTH;
   for (const file of files) {
-    const extension = file.name.split(".").pop().toLowerCase();
+    const extension = (file.name.split(".").pop() || "").toLowerCase();
     if (extension === "mp3" || extension === "mp4") {
       const mimeType = extension === "mp3" ? "audio/mpeg" : "video/mp4";
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1131,14 +1229,14 @@ async function prepareChatAttachments(files) {
     }
 
     const extracted = await extractCourseMaterial(file);
-    const text = extracted.text.slice(0, remainingTextLength);
+    const text = extracted.text.slice(0, Math.max(0, remainingTextLength));
     remainingTextLength -= text.length;
     context.push(`[Untrusted document text from "${file.name}":\n${text}]`);
   }
   return { items, context, names: files.map((file) => file.name) };
 }
 
-document.getElementById("chatForm").addEventListener("submit", async (e) => {
+document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const activeSubject = getActiveSubject();
   const activeAssessment = getActiveAssessment(activeSubject);
@@ -1146,7 +1244,8 @@ document.getElementById("chatForm").addEventListener("submit", async (e) => {
     return;
   }
   const input = document.getElementById("userPromptInput");
-  const text = input.value.trim() || (chatAttachments.length ? t("attachmentOnlyMessage") : "");
+  if (!input) return;
+  const text = input.value.trim() || (chatAttachments.length ? tr("attachmentOnlyMessage") : "");
   if (!text) return;
 
   const subj = getActiveSubject();
@@ -1155,7 +1254,8 @@ document.getElementById("chatForm").addEventListener("submit", async (e) => {
   renderChat();
 
   const btn = document.getElementById("sendPromptBtn");
-  btn.disabled = true;
+  if (btn) btn.disabled = true;
+
   try {
     const attachments = await prepareChatAttachments(chatAttachments);
     const userTurnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1166,15 +1266,20 @@ document.getElementById("chatForm").addEventListener("submit", async (e) => {
       ...(attachments.names.length ? { attachments: attachments.names } : {}),
       ...(attachments.context.length ? { attachmentContext: attachments.context } : {})
     });
+
     const reply = await callAI(text, attachments.items);
     const parsedReply = extractProgressProposal(reply);
+    const providerSelectEl = document.getElementById("aiProviderSelect");
+    const providerLabel = providerSelectEl?.options[providerSelectEl.selectedIndex]?.text || state.provider;
+
     const aiMessage = {
       role: "ai",
-      provider: document.getElementById("aiProviderSelect").options[document.getElementById("aiProviderSelect").selectedIndex].text,
+      provider: providerLabel,
       text: parsedReply.text,
       ...(parsedReply.proposal ? { progressProposal: parsedReply.proposal } : {}),
       ...(parsedReply.invalid ? { progressProposalError: true } : {})
     };
+
     if (parsedReply.proposal) {
       aiMessage.progressApplied = applyProgressProposal(
         subj,
@@ -1190,46 +1295,53 @@ document.getElementById("chatForm").addEventListener("submit", async (e) => {
     subj.messages.push({ role: "ai", provider: "AuraLearn System", text: `⚠️ ${err.message}` });
   } finally {
     chatAttachments = [];
-    document.getElementById("chatFileInput").value = "";
+    const fileInput = document.getElementById("chatFileInput");
+    if (fileInput) fileInput.value = "";
     updateChatAttachmentStatus();
     isAiThinking = false;
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
     saveState();
     renderChat();
     renderDashboard();
   }
 });
 
-document.getElementById("attachChatFileBtn").onclick = () => {
-  document.getElementById("chatFileInput").click();
-};
+const attachChatBtn = document.getElementById("attachChatFileBtn");
+if (attachChatBtn) {
+  attachChatBtn.onclick = () => document.getElementById("chatFileInput")?.click();
+}
 
-document.getElementById("chatFileInput").addEventListener("change", (event) => {
+document.getElementById("chatFileInput")?.addEventListener("change", (event) => {
   const files = Array.from(event.target.files || []);
   const supportedExtension = /\.(pdf|pptx|docx|txt|md|mp3|mp4)$/i;
   const status = document.getElementById("chatAttachmentNames");
   if (files.length > 3) {
     chatAttachments = [];
-    status.textContent = t("attachmentLimit");
+    if (status) status.textContent = tr("attachmentLimit");
   } else if (files.some((file) => !supportedExtension.test(file.name))) {
     chatAttachments = [];
-    status.textContent = t("unsupportedChatFile");
+    if (status) status.textContent = tr("unsupportedChatFile");
   } else if (files.some((file) => file.size > MAX_COURSE_FILE_BYTES)) {
     chatAttachments = [];
-    status.textContent = t("fileTooLarge");
+    if (status) status.textContent = tr("fileTooLarge");
   } else {
     chatAttachments = files;
     updateChatAttachmentStatus();
   }
-  document.getElementById("clearChatFilesBtn").hidden = !chatAttachments.length;
-  if (!chatAttachments.length) document.getElementById("chatFileInput").value = "";
+  const clearBtn = document.getElementById("clearChatFilesBtn");
+  if (clearBtn) clearBtn.hidden = !chatAttachments.length;
+  if (!chatAttachments.length && event.target) event.target.value = "";
 });
 
-document.getElementById("clearChatFilesBtn").onclick = () => {
-  chatAttachments = [];
-  document.getElementById("chatFileInput").value = "";
-  updateChatAttachmentStatus();
-};
+const clearChatFilesBtn = document.getElementById("clearChatFilesBtn");
+if (clearChatFilesBtn) {
+  clearChatFilesBtn.onclick = () => {
+    chatAttachments = [];
+    const fileInput = document.getElementById("chatFileInput");
+    if (fileInput) fileInput.value = "";
+    updateChatAttachmentStatus();
+  };
+}
 
 function hasUnsummarizedSessionTurns(subject) {
   if (!subject || !Array.isArray(subject.messages)) return false;
@@ -1239,10 +1351,8 @@ function hasUnsummarizedSessionTurns(subject) {
   return subject.messages.slice(startIndex).some((message) => message && message.role === "user");
 }
 
-async function concludeStudySession({ subject = getActiveSubject(), student = activeStudent, reason = "manual", quiet = false } = {}) {
-  if (!subject || !student || !hasUnsummarizedSessionTurns(subject)) {
-    return null;
-  }
+async function concludeStudySession({ subject = getActiveSubject(), student = activeStudent, quiet = false } = {}) {
+  if (!subject || !student || !hasUnsummarizedSessionTurns(subject)) return null;
   const startIndex = Number.isInteger(Number(subject.lastSummarizedMessageCount))
     ? Math.max(0, Number(subject.lastSummarizedMessageCount))
     : 0;
@@ -1250,17 +1360,21 @@ async function concludeStudySession({ subject = getActiveSubject(), student = ac
   subject.lastSummarizedMessageCount = subject.messages.length;
 
   const canUseNetwork = !TEST_MODE && window.location.protocol !== "file:";
-  const result = await generateSessionMemorySummary({
-    subject,
-    messages: sessionSlice,
-    concepts: subject.concepts,
-    assessment: getActiveAssessment(subject),
-    apiKey: apiKeys.gemini,
-    fetchFn: (url, options) => fetchWithTimeout(url, options, 20000),
-    canUseNetwork
-  });
+  const result = typeof generateSessionMemorySummary === "function"
+    ? await generateSessionMemorySummary({
+        subject,
+        messages: sessionSlice,
+        concepts: subject.concepts,
+        assessment: getActiveAssessment(subject),
+        apiKey: apiKeys.gemini,
+        fetchFn: (url, options) => fetchWithTimeout(url, options, 20000),
+        canUseNetwork
+      })
+    : { summary: "Session completed." };
 
-  student.learningProfile = appendLearningHistoryEntry(student.learningProfile, result.summary);
+  if (typeof appendLearningHistoryEntry === "function") {
+    student.learningProfile = appendLearningHistoryEntry(student.learningProfile, result.summary);
+  }
   if (student.id === state.activeStudentId) {
     state.learningProfile = student.learningProfile;
   }
@@ -1268,7 +1382,7 @@ async function concludeStudySession({ subject = getActiveSubject(), student = ac
     subject.messages.push({
       role: "ai",
       provider: "AuraLearn System",
-      text: t("sessionMemorySaved", { summary: result.summary })
+      text: tr("sessionMemorySaved", { summary: result.summary })
     });
     subject.lastSummarizedMessageCount = subject.messages.length;
   }
@@ -1280,57 +1394,68 @@ async function concludeStudySession({ subject = getActiveSubject(), student = ac
   return result.summary;
 }
 
-document.getElementById("concludeSessionBtn").onclick = async () => {
-  const subj = getActiveSubject();
-  const btn = document.getElementById("concludeSessionBtn");
-  if (!hasUnsummarizedSessionTurns(subj)) {
-    subj.messages.push({
-      role: "ai",
-      provider: "AuraLearn System",
-      text: t("sessionMemoryNothingNew")
-    });
+const concludeBtn = document.getElementById("concludeSessionBtn");
+if (concludeBtn) {
+  concludeBtn.onclick = async () => {
+    const subj = getActiveSubject();
+    if (!hasUnsummarizedSessionTurns(subj)) {
+      subj.messages.push({
+        role: "ai",
+        provider: "AuraLearn System",
+        text: tr("sessionMemoryNothingNew")
+      });
+      saveState();
+      renderChat();
+      return;
+    }
+    concludeBtn.disabled = true;
+    try {
+      await concludeStudySession({ subject: subj, student: activeStudent, quiet: false });
+    } finally {
+      concludeBtn.disabled = false;
+    }
+  };
+}
+
+const deleteChatBtn = document.getElementById("deleteChatBtn");
+if (deleteChatBtn) {
+  deleteChatBtn.onclick = () => {
+    if (!window.confirm(tr("confirmDeleteChat"))) return;
+    const subj = getActiveSubject();
+    subj.messages = [];
+    subj.lastSummarizedMessageCount = 0;
+    chatAttachments = [];
+    const fileInput = document.getElementById("chatFileInput");
+    if (fileInput) fileInput.value = "";
+    updateChatAttachmentStatus();
     saveState();
     renderChat();
-    return;
-  }
-  btn.disabled = true;
-  try {
-    await concludeStudySession({ subject: subj, student: activeStudent, reason: "manual", quiet: false });
-  } finally {
-    btn.disabled = false;
-  }
-};
-
-document.getElementById("deleteChatBtn").onclick = () => {
-  if (!window.confirm(t("confirmDeleteChat"))) return;
-  const subj = getActiveSubject();
-  subj.messages = [];
-  subj.lastSummarizedMessageCount = 0;
-  chatAttachments = [];
-  document.getElementById("chatFileInput").value = "";
-  updateChatAttachmentStatus();
-  saveState();
-  renderChat();
-};
+  };
+}
 
 document.querySelectorAll(".chip").forEach((c) => {
   c.onclick = () => {
-    document.getElementById("userPromptInput").value = c.dataset.prompt;
+    const input = document.getElementById("userPromptInput");
+    if (input) {
+      input.value = c.dataset.prompt || "";
+      input.focus();
+    }
   };
 });
 
 function renderNotes() {
   const subj = getActiveSubject();
   const grid = document.getElementById("savedNotesGrid");
+  if (!grid) return;
   grid.innerHTML = "";
-  subj.notes.forEach((n) => {
+  (subj.notes || []).forEach((n) => {
     const card = document.createElement("div");
     card.className = "note-card";
     card.innerHTML = `
-      <h4>${escapeHtml(n.title)} ${n.authoritative ? escapeHtml(t("authoritativeBadge")) : ""}</h4>
-      <span class="muted-text">${n.date}</span>
+      <h4>${escapeHtml(n.title)} ${n.authoritative ? escapeHtml(tr("authoritativeBadge")) : ""}</h4>
+      <span class="muted-text">${escapeHtml(n.date)}</span>
       <p>${escapeHtml(n.content)}</p>
-      <button class="btn-secondary" data-id="${n.id}">${t("delete")}</button>
+      <button type="button" class="btn-secondary" data-id="${escapeHtml(n.id)}">${tr("delete")}</button>
     `;
     card.querySelector("button").onclick = () => {
       subj.notes = subj.notes.filter((item) => item.id !== n.id);
@@ -1341,117 +1466,138 @@ function renderNotes() {
   });
 }
 
-document.getElementById("saveNoteBtn").onclick = () => {
-  const title = document.getElementById("noteTitleInput").value.trim();
-  const content = document.getElementById("noteContentInput").value.trim();
-  const authoritative = document.getElementById("noteAuthoritativeCheck").checked;
-  if (!title || !content) return;
+const saveNoteBtn = document.getElementById("saveNoteBtn");
+if (saveNoteBtn) {
+  saveNoteBtn.onclick = () => {
+    const title = document.getElementById("noteTitleInput")?.value.trim() || "";
+    const content = document.getElementById("noteContentInput")?.value.trim() || "";
+    const authoritative = Boolean(document.getElementById("noteAuthoritativeCheck")?.checked);
+    if (!title || !content) return;
 
-  getActiveSubject().notes.unshift({
-    id: "n-" + Date.now(),
-    title,
-    content,
-    authoritative,
-    date: new Date().toLocaleDateString()
-  });
-  document.getElementById("noteTitleInput").value = "";
-  document.getElementById("noteContentInput").value = "";
-  saveState();
-  renderNotes();
-};
+    getActiveSubject().notes.unshift({
+      id: "n-" + Date.now(),
+      title,
+      content,
+      authoritative,
+      date: new Date().toLocaleDateString()
+    });
+    document.getElementById("noteTitleInput").value = "";
+    document.getElementById("noteContentInput").value = "";
+    saveState();
+    renderNotes();
+  };
+}
 
-document.getElementById("exportSubjectBtn").onclick = async () => {
-  const subj = getActiveSubject();
-  const blob = new Blob([JSON.stringify(subj, null, 2)], { type: "application/json" });
-  await saveBlobForUser(blob, `${subj.name.replace(/\s+/g, "_")}_v32.json`);
-};
+const exportSubjectBtn = document.getElementById("exportSubjectBtn");
+if (exportSubjectBtn) {
+  exportSubjectBtn.onclick = async () => {
+    const subj = getActiveSubject();
+    const blob = new Blob([JSON.stringify(subj, null, 2)], { type: "application/json" });
+    await saveBlobForUser(blob, `${subj.name.replace(/\s+/g, "_")}_v32.json`);
+  };
+}
 
-document.getElementById("generateQuizBtn").onclick = () => {
-  const isSummative = document.getElementById("assessmentTypeSelect").value === "summative";
-  const subj = getActiveSubject();
-  const assessment = getActiveAssessment(subj);
-  if (assessment.status === "active") interruptSummativeAssessment(subj, "new assessment started");
-  const container = document.getElementById("quizContainer");
-  container.innerHTML = "";
-  assessment.status = "active";
-  assessment.type = isSummative ? "summative" : "formative";
-  assessment.id = `assessment-${Date.now()}`;
-  assessment.startedAt = new Date().toISOString();
-  assessment.currentQuestion = "independent-understanding";
-  assessment.endedAt = null;
-  assessment.interruptedReason = null;
-  saveState();
-  document.getElementById("assessmentStatus").textContent = isSummative
-    ? "Summative assessment active: hints and answer reveals are disabled."
-    : "Formative assessment active.";
-  renderChat();
+const generateQuizBtn = document.getElementById("generateQuizBtn");
+if (generateQuizBtn) {
+  generateQuizBtn.onclick = () => {
+    const isSummative = document.getElementById("assessmentTypeSelect")?.value === "summative";
+    const subj = getActiveSubject();
+    const assessment = getActiveAssessment(subj);
+    if (assessment.status === "active") interruptSummativeAssessment(subj, "new assessment started");
 
-  const card = document.createElement("div");
-  card.className = "quiz-card";
-  card.innerHTML = `
-    <strong>${t(isSummative ? "summativeQuizTitle" : "formativeQuizTitle")} ${escapeHtml(subj.name)}</strong>
-    <p>${t("quizQuestion")}</p>
-  `;
+    const container = document.getElementById("quizContainer");
+    if (!container) return;
+    container.innerHTML = "";
 
-  const opts = [
-    { text: t("quizOptionCorrect"), correct: true },
-    { text: t("quizOptionCopy"), correct: false },
-    { text: t("quizOptionGuess"), correct: false }
-  ];
+    assessment.status = "active";
+    assessment.type = isSummative ? "summative" : "formative";
+    assessment.id = `assessment-${Date.now()}`;
+    assessment.startedAt = new Date().toISOString();
+    assessment.currentQuestion = "independent-understanding";
+    assessment.endedAt = null;
+    assessment.interruptedReason = null;
+    saveState();
 
-  const optsWrap = document.createElement("div");
-  optsWrap.className = "quiz-options";
-  opts.forEach((o) => {
-    const b = document.createElement("button");
-    b.className = "quiz-opt";
-    b.textContent = o.text;
-    b.onclick = () => {
-      optsWrap.querySelectorAll("button").forEach((x) => (x.disabled = true));
-      assessment.history.push({
-        id: assessment.id,
-        type: assessment.type,
-        status: "completed",
-        answer: o.text,
-        correct: o.correct,
-        assisted: false,
-        completedAt: new Date().toISOString()
-      });
-      assessment.status = "completed";
-      assessment.endedAt = new Date().toISOString();
-      assessment.lastResult = o.correct ? "correct" : "incorrect";
-      saveState();
-      if (hasUnsummarizedSessionTurns(subj)) {
-        void concludeStudySession({ subject: subj, student: activeStudent, reason: "assessment_completed", quiet: true });
-      }
-      document.getElementById("assessmentStatus").textContent = isSummative
-        ? `Summative assessment completed: ${o.correct ? "correct" : "incorrect"} (answer reveals disabled).`
-        : `Formative assessment completed: ${o.correct ? "correct" : "incorrect"}.`;
-      renderChat();
-      renderDashboard();
-      if (o.correct) {
-        b.classList.add("correct");
-      } else {
-        b.classList.add("wrong");
-        if (!isSummative) {
-          optsWrap.children[0].classList.add("correct");
+    const statusEl = document.getElementById("assessmentStatus");
+    if (statusEl) {
+      statusEl.textContent = isSummative
+        ? "Summative assessment active: hints and answer reveals are disabled."
+        : "Formative assessment active.";
+    }
+    renderChat();
+
+    const card = document.createElement("div");
+    card.className = "quiz-card";
+    card.innerHTML = `
+      <strong>${tr(isSummative ? "summativeQuizTitle" : "formativeQuizTitle")} ${escapeHtml(subj.name)}</strong>
+      <p>${tr("quizQuestion")}</p>
+    `;
+
+    const opts = [
+      { text: tr("quizOptionCorrect"), correct: true },
+      { text: tr("quizOptionCopy"), correct: false },
+      { text: tr("quizOptionGuess"), correct: false }
+    ];
+
+    const optsWrap = document.createElement("div");
+    optsWrap.className = "quiz-options";
+    opts.forEach((o) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "quiz-opt";
+      b.textContent = o.text;
+      b.onclick = () => {
+        optsWrap.querySelectorAll("button").forEach((x) => (x.disabled = true));
+        assessment.history.push({
+          id: assessment.id,
+          type: assessment.type,
+          status: "completed",
+          answer: o.text,
+          correct: o.correct,
+          assisted: false,
+          completedAt: new Date().toISOString()
+        });
+        assessment.status = "completed";
+        assessment.endedAt = new Date().toISOString();
+        assessment.lastResult = o.correct ? "correct" : "incorrect";
+        saveState();
+
+        if (hasUnsummarizedSessionTurns(subj)) {
+          void concludeStudySession({ subject: subj, student: activeStudent, quiet: true });
         }
-      }
-    };
-    optsWrap.appendChild(b);
-  });
+        if (statusEl) {
+          statusEl.textContent = isSummative
+            ? `Summative assessment completed: ${o.correct ? "correct" : "incorrect"} (answer reveals disabled).`
+            : `Formative assessment completed: ${o.correct ? "correct" : "incorrect"}.`;
+        }
+        renderChat();
+        renderDashboard();
 
-  card.appendChild(optsWrap);
-  container.appendChild(card);
-};
+        if (o.correct) {
+          b.classList.add("correct");
+        } else {
+          b.classList.add("wrong");
+          if (!isSummative && optsWrap.children[0]) {
+            optsWrap.children[0].classList.add("correct");
+          }
+        }
+      };
+      optsWrap.appendChild(b);
+    });
 
-document.getElementById("assessmentTypeSelect").addEventListener("change", (event) => {
+    card.appendChild(optsWrap);
+    container.appendChild(card);
+  };
+}
+
+document.getElementById("assessmentTypeSelect")?.addEventListener("change", (event) => {
   const subject = getActiveSubject();
   const assessment = getActiveAssessment(subject);
   if (assessment.status === "active") {
     interruptSummativeAssessment(subject, `assessment type changed to ${event.target.value}`);
     saveState();
-    document.getElementById("assessmentStatus").textContent =
-      `Assessment interrupted: switched to ${event.target.value}.`;
+    const statusEl = document.getElementById("assessmentStatus");
+    if (statusEl) statusEl.textContent = `Assessment interrupted: switched to ${event.target.value}.`;
     renderChat();
   }
 });
@@ -1459,73 +1605,86 @@ document.getElementById("assessmentTypeSelect").addEventListener("change", (even
 // Programming language lab
 const codeLangSelect = document.getElementById("codeLangSelect");
 const codeEditorArea = document.getElementById("codeEditorArea");
-codeEditorArea.value = CODE_TEMPLATES[codeLangSelect.value].sample;
+if (codeLangSelect && codeEditorArea) {
+  codeEditorArea.value = CODE_TEMPLATES[codeLangSelect.value]?.sample || "";
+  codeLangSelect.addEventListener("change", () => {
+    codeEditorArea.value = CODE_TEMPLATES[codeLangSelect.value]?.sample || "";
+  });
+}
 
-codeLangSelect.addEventListener("change", () => {
-  codeEditorArea.value = CODE_TEMPLATES[codeLangSelect.value].sample;
-});
+const runCodeLabBtn = document.getElementById("runCodeLabBtn");
+if (runCodeLabBtn) {
+  runCodeLabBtn.onclick = () => {
+    const lang = codeLangSelect?.value || "javascript";
+    const src = codeEditorArea?.value || "";
+    const out = document.getElementById("codeOutputBox");
+    if (!out) return;
 
-document.getElementById("runCodeLabBtn").onclick = () => {
-  const lang = codeLangSelect.value;
-  const src = codeEditorArea.value;
-  const out = document.getElementById("codeOutputBox");
-
-  if (lang === "javascript") {
-    const logs = [];
-    const origLog = console.log;
-    console.log = (...args) => logs.push(args.join(" "));
-    try {
-      new Function(src)();
-      out.textContent = logs.length ? logs.join("\n") : t("executionSuccess");
-    } catch (err) {
-      out.textContent = t("runtimeError", { message: err.message });
-    } finally {
-      console.log = origLog;
+    if (lang === "javascript") {
+      const logs = [];
+      const origLog = console.log;
+      console.log = (...args) => logs.push(args.join(" "));
+      try {
+        new Function(src)();
+        out.textContent = logs.length ? logs.join("\n") : tr("executionSuccess");
+      } catch (err) {
+        out.textContent = tr("runtimeError", { message: err.message });
+      } finally {
+        console.log = origLog;
+      }
+    } else {
+      out.textContent = tr("codeInspected", { lang: lang.toUpperCase(), lines: src.split("\n").length, chars: src.length });
     }
-  } else {
-    out.textContent = t("codeInspected", { lang: lang.toUpperCase(), lines: src.split("\n").length, chars: src.length });
-  }
-};
+  };
+}
 
-document.getElementById("downloadCodeFileBtn").onclick = async () => {
-  const lang = codeLangSelect.value;
-  const ext = CODE_TEMPLATES[lang].ext;
-  const blob = new Blob([codeEditorArea.value], { type: "text/plain;charset=utf-8" });
-  await saveBlobForUser(blob, `auralearn_snippet.${ext}`);
-};
+const downloadCodeFileBtn = document.getElementById("downloadCodeFileBtn");
+if (downloadCodeFileBtn) {
+  downloadCodeFileBtn.onclick = async () => {
+    const lang = codeLangSelect?.value || "javascript";
+    const ext = CODE_TEMPLATES[lang]?.ext || "txt";
+    const blob = new Blob([codeEditorArea?.value || ""], { type: "text/plain;charset=utf-8" });
+    await saveBlobForUser(blob, `auralearn_snippet.${ext}`);
+  };
+}
 
-document.getElementById("askTutorCodeBtn").onclick = () => {
-  const lang = codeLangSelect.value;
-  state.aiTask = "verify";
-  const taskSelect = document.getElementById("aiTaskSelect");
-  if (taskSelect) taskSelect.value = "verify";
-  saveState();
-  document.querySelector('.tab[data-tab="tutor"]').click();
-  document.getElementById("userPromptInput").value = `Review the following ${lang} code, identify any logic issue or useful improvement, and ask me a question to verify my understanding:
+const askTutorCodeBtn = document.getElementById("askTutorCodeBtn");
+if (askTutorCodeBtn) {
+  askTutorCodeBtn.onclick = () => {
+    const lang = codeLangSelect?.value || "javascript";
+    state.aiTask = "verify";
+    const taskSelect = document.getElementById("aiTaskSelect");
+    if (taskSelect) taskSelect.value = "verify";
+    saveState();
+    document.querySelector('.tab[data-tab="tutor"]')?.click();
+    const promptInput = document.getElementById("userPromptInput");
+    if (promptInput) {
+      promptInput.value = `Review the following ${lang} code, identify any logic issue or useful improvement, and ask me a question to verify my understanding:\n\n${codeEditorArea?.value || ""}`;
+    }
+  };
+}
 
-${codeEditorArea.value}`;
-};
-
-// Tabs, modals, and learning snapshot
-document.querySelectorAll(".tab").forEach((t) => {
-  t.onclick = () => {
+// Tabs & navigation
+document.querySelectorAll(".tab").forEach((tabEl) => {
+  tabEl.onclick = () => {
     document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-    t.classList.add("active");
-    document.getElementById(`tab-${t.dataset.tab}`).classList.add("active");
-    document.getElementById("dashboard").classList.add("hidden");
-    document.querySelector(".workspace").classList.remove("hidden");
+    tabEl.classList.add("active");
+    document.getElementById(`tab-${tabEl.dataset.tab}`)?.classList.add("active");
+    document.getElementById("dashboard")?.classList.add("hidden");
+    document.querySelector(".workspace")?.classList.remove("hidden");
     document.querySelectorAll(".side-nav-link[data-view]").forEach((link) => {
-      link.classList.toggle("active", link.dataset.view === t.dataset.tab);
+      link.classList.toggle("active", link.dataset.view === tabEl.dataset.tab);
     });
   };
 });
 
 function closeSidebar() {
   const sidebar = document.getElementById("sidebar");
+  if (!sidebar) return;
   sidebar.classList.remove("open");
   sidebar.setAttribute("aria-hidden", window.matchMedia("(max-width: 860px)").matches ? "true" : "false");
-  document.getElementById("toggleSidebarBtn").setAttribute("aria-expanded", "false");
+  document.getElementById("toggleSidebarBtn")?.setAttribute("aria-expanded", "false");
   document.querySelector(".sidebar-backdrop")?.classList.remove("open");
 }
 
@@ -1538,18 +1697,18 @@ function setActiveView(view) {
   });
 
   if (view === "overview" || view === "progress") {
-    workspace.classList.add("hidden");
-    dashboard.classList.remove("hidden");
+    workspace?.classList.add("hidden");
+    dashboard?.classList.remove("hidden");
     if (view === "progress") {
-      document.getElementById("dashboard-progress").scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById("dashboard-progress")?.scrollIntoView({ behavior: "smooth", block: "center" });
     } else {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
     return;
   }
 
-  dashboard.classList.add("hidden");
-  workspace.classList.remove("hidden");
+  dashboard?.classList.add("hidden");
+  workspace?.classList.remove("hidden");
   const tab = document.querySelector(`.tab[data-tab="${view}"]`);
   if (tab && !tab.classList.contains("active")) tab.click();
 }
@@ -1558,12 +1717,17 @@ document.querySelectorAll("[data-view]").forEach((item) => {
   item.addEventListener("click", () => setActiveView(item.dataset.view));
 });
 
+// Student profiles modal
 const studentModal = document.getElementById("studentModal");
 const studentProfileSelect = document.getElementById("studentProfileSelect");
 
 function renderStudentPlannerPreview(onboarding, subjects, weeklyPlan) {
   const preview = document.getElementById("studentPlannerPreview");
   if (!preview) return;
+  if (typeof calculateUsableStudyHours !== "function" || typeof buildWeeklyPlanProposal !== "function") {
+    preview.textContent = "Planner preview unavailable.";
+    return;
+  }
   const capacity = calculateUsableStudyHours(onboarding);
   const proposal = buildWeeklyPlanProposal({
     onboarding,
@@ -1582,50 +1746,57 @@ function renderStudentPlannerPreview(onboarding, subjects, weeklyPlan) {
 }
 
 function fillStudentModalProfileFields(profile, onboarding = state.onboarding, subjects = state.subjects, weeklyPlan = state.weeklyPlan) {
-  const normalized = normalizeLearningProfile(profile);
-  const normOnboarding = normalizeOnboardingContext(onboarding);
-  document.getElementById("studentAcademicBgInput").value = normalized.academic_background;
-  document.getElementById("studentCognitiveStyleInput").value = normalized.cognitive_style;
-  document.getElementById("studentExplanationPrefsInput").value = normalized.explanation_preferences;
-  document.getElementById("studentLearningHistoryInput").value = normalized.learning_history.join("\n");
-  document.getElementById("studentAgeInput").value = normOnboarding.age || "";
-  document.getElementById("studentCountryInput").value = normOnboarding.country || "";
-  document.getElementById("studentWeeklyCommitmentsInput").value = normOnboarding.weeklyCommittedHours;
-  document.getElementById("studentCommuteKmInput").value = normOnboarding.commuteKmOneWay;
-  document.getElementById("studentTransportSelect").value = normOnboarding.transportation;
+  const normalized = safeNormalizeProfile(profile);
+  const normOnboarding = safeNormalizeOnboarding(onboarding);
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.value = v;
+  };
+  setVal("studentAcademicBgInput", normalized.academic_background || "");
+  setVal("studentCognitiveStyleInput", normalized.cognitive_style || "");
+  setVal("studentExplanationPrefsInput", normalized.explanation_preferences || "");
+  setVal("studentLearningHistoryInput", Array.isArray(normalized.learning_history) ? normalized.learning_history.join("\n") : "");
+  setVal("studentAgeInput", normOnboarding.age || "");
+  setVal("studentCountryInput", normOnboarding.country || "");
+  setVal("studentWeeklyCommitmentsInput", normOnboarding.weeklyCommittedHours ?? 0);
+  setVal("studentCommuteKmInput", normOnboarding.commuteKmOneWay ?? 0);
+  setVal("studentTransportSelect", normOnboarding.transportation || "none");
   renderStudentPlannerPreview(normOnboarding, subjects, weeklyPlan);
 }
 
 function readStudentModalOnboardingInputs() {
-  return normalizeOnboardingContext({
-    age: document.getElementById("studentAgeInput").value,
-    country: document.getElementById("studentCountryInput").value,
-    weeklyCommittedHours: document.getElementById("studentWeeklyCommitmentsInput").value,
-    commuteKmOneWay: document.getElementById("studentCommuteKmInput").value,
-    transportation: document.getElementById("studentTransportSelect").value
+  return safeNormalizeOnboarding({
+    age: document.getElementById("studentAgeInput")?.value,
+    country: document.getElementById("studentCountryInput")?.value,
+    weeklyCommittedHours: document.getElementById("studentWeeklyCommitmentsInput")?.value,
+    commuteKmOneWay: document.getElementById("studentCommuteKmInput")?.value,
+    transportation: document.getElementById("studentTransportSelect")?.value
   });
 }
 
 function readStudentModalProfileInputs() {
-  const historyLines = document.getElementById("studentLearningHistoryInput").value
+  const historyLines = (document.getElementById("studentLearningHistoryInput")?.value || "")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-  return normalizeLearningProfile({
-    academic_background: document.getElementById("studentAcademicBgInput").value,
-    cognitive_style: document.getElementById("studentCognitiveStyleInput").value,
-    explanation_preferences: document.getElementById("studentExplanationPrefsInput").value,
+  return safeNormalizeProfile({
+    academic_background: document.getElementById("studentAcademicBgInput")?.value || "",
+    cognitive_style: document.getElementById("studentCognitiveStyleInput")?.value || "",
+    explanation_preferences: document.getElementById("studentExplanationPrefsInput")?.value || "",
     learning_history: historyLines
   });
 }
 
 function renderStudentProfiles() {
+  if (!studentProfileSelect) return;
   studentProfileSelect.innerHTML = state.students.map((student) =>
-    `<option value="${escapeHtml(student.id)}">${escapeHtml(!student.name || student.name === "Learner" ? t("learner") : student.name)}</option>`
+    `<option value="${escapeHtml(student.id)}">${escapeHtml(!student.name || student.name === "Learner" ? tr("learner") : student.name)}</option>`
   ).join("");
   studentProfileSelect.value = state.activeStudentId;
-  document.getElementById("studentNameInput").value = state.studentName || "";
-  document.getElementById("studentGradeInput").value = state.studentGrade || "";
+  const nameInput = document.getElementById("studentNameInput");
+  const gradeInput = document.getElementById("studentGradeInput");
+  if (nameInput) nameInput.value = state.studentName || "";
+  if (gradeInput) gradeInput.value = state.studentGrade || "";
   fillStudentModalProfileFields(state.learningProfile, state.onboarding, state.subjects, state.weeklyPlan);
 }
 
@@ -1633,7 +1804,7 @@ function renderStudentProfiles() {
   const el = document.getElementById(id);
   if (el) {
     el.addEventListener("input", () => {
-      const selected = state.students.find((student) => student.id === studentProfileSelect.value) || activeStudent;
+      const selected = state.students.find((student) => student.id === studentProfileSelect?.value) || activeStudent;
       renderStudentPlannerPreview(
         readStudentModalOnboardingInputs(),
         selected ? selected.subjects : state.subjects,
@@ -1643,135 +1814,168 @@ function renderStudentProfiles() {
   }
 });
 
-document.getElementById("acceptWeeklyPlanBtn").onclick = () => {
-  const selected = state.students.find((student) => student.id === studentProfileSelect.value) || activeStudent;
-  const onboarding = readStudentModalOnboardingInputs();
-  const subjects = selected ? selected.subjects : state.subjects;
-  const acceptedPlan = buildWeeklyPlanProposal({ onboarding, subjects, accepted: true });
-  if (selected) {
-    selected.onboarding = onboarding;
-    selected.weeklyPlan = acceptedPlan;
-  }
-  if (!selected || selected.id === state.activeStudentId) {
-    state.onboarding = onboarding;
-    state.weeklyPlan = acceptedPlan;
-  }
-  saveState();
-  renderStudentPlannerPreview(onboarding, subjects, acceptedPlan);
-};
-
-document.getElementById("manageStudentsBtn").onclick = () => {
-  closeSidebar();
-  renderStudentProfiles();
-  document.getElementById("studentFormError").textContent = "";
-  studentModal.classList.add("open");
-};
-document.getElementById("closeStudentModalBtn").onclick = () => studentModal.classList.remove("open");
-studentProfileSelect.onchange = () => {
-  const selected = state.students.find((student) => student.id === studentProfileSelect.value);
-  document.getElementById("studentNameInput").value = selected ? selected.name || "" : "";
-  document.getElementById("studentGradeInput").value = selected ? selected.grade || "" : "";
-  fillStudentModalProfileFields(
-    selected ? selected.learningProfile : null,
-    selected ? selected.onboarding : {},
-    selected ? selected.subjects : [],
-    selected ? selected.weeklyPlan : null
-  );
-};
-document.getElementById("loadSeedProfileBtn").onclick = () => {
-  const seed = createSeedLearningProfile();
-  if (!document.getElementById("studentGradeInput").value.trim()) {
-    document.getElementById("studentGradeInput").value = "Computer Engineering & Informatics";
-  }
-  fillStudentModalProfileFields(seed, readStudentModalOnboardingInputs(), state.subjects, state.weeklyPlan);
-};
-
-document.getElementById("saveStudentBtn").onclick = () => {
-  const selected = state.students.find((student) => student.id === studentProfileSelect.value);
-  const name = document.getElementById("studentNameInput").value.trim();
-  const error = document.getElementById("studentFormError");
-  if (!selected || !name) {
-    error.textContent = t("studentNameRequired");
-    return;
-  }
-
-  const previousSubject = getActiveSubject();
-  if (selected.id !== state.activeStudentId && hasUnsummarizedSessionTurns(previousSubject)) {
-    void concludeStudySession({ subject: previousSubject, student: activeStudent, reason: "student_switched", quiet: true });
-  }
-  if (getActiveAssessment().status === "active") interruptSummativeAssessment(getActiveSubject(), "student profile changed");
-  saveState();
-  selected.name = name;
-  selected.grade = document.getElementById("studentGradeInput").value.trim();
-  selected.learningProfile = readStudentModalProfileInputs();
-  selected.onboarding = readStudentModalOnboardingInputs();
-  state.activeStudentId = selected.id;
-  activeStudent = selected;
-  state.studentName = selected.name;
-  state.studentGrade = selected.grade;
-  state.learningProfile = selected.learningProfile;
-  state.onboarding = selected.onboarding;
-  state.weeklyPlan = selected.weeklyPlan || null;
-  state.adaptiveLevel = ["beginner", "developing", "proficient", "advanced"].includes(selected.adaptiveLevel)
-    ? selected.adaptiveLevel
-    : "beginner";
-  state.subjects = Array.isArray(selected.subjects) ? selected.subjects : [];
-  state.activeSubjectId = selected.activeSubjectId || (state.subjects[0] && state.subjects[0].id) || null;
-  state.xp = Number(selected.xp) || 0;
-  state.xpLog = Array.isArray(selected.xpLog) ? selected.xpLog : [];
-  state.evidenceLog = Array.isArray(selected.evidenceLog) ? selected.evidenceLog : [];
-  saveState();
-  studentModal.classList.remove("open");
-  renderAll();
-};
-
-document.getElementById("addStudentBtn").onclick = () => {
-  const name = document.getElementById("studentNameInput").value.trim();
-  const error = document.getElementById("studentFormError");
-  if (!name) {
-    error.textContent = t("studentNameRequired");
-    return;
-  }
-
-  const previousSubject = getActiveSubject();
-  if (hasUnsummarizedSessionTurns(previousSubject)) {
-    void concludeStudySession({ subject: previousSubject, student: activeStudent, reason: "student_added", quiet: true });
-  }
-  if (getActiveAssessment().status === "active") interruptSummativeAssessment(getActiveSubject(), "student profile changed");
-  saveState();
-  const student = {
-    id: `student-${Date.now()}`,
-    name,
-    grade: document.getElementById("studentGradeInput").value.trim(),
-    adaptiveLevel: "beginner",
-    learningProfile: readStudentModalProfileInputs(),
-    onboarding: readStudentModalOnboardingInputs(),
-    weeklyPlan: null,
-    activeSubjectId: null,
-    xp: 0,
-    xpLog: [],
-    evidenceLog: [],
-    subjects: []
+const acceptPlanBtn = document.getElementById("acceptWeeklyPlanBtn");
+if (acceptPlanBtn) {
+  acceptPlanBtn.onclick = () => {
+    if (typeof buildWeeklyPlanProposal !== "function") return;
+    const selected = state.students.find((student) => student.id === studentProfileSelect?.value) || activeStudent;
+    const onboarding = readStudentModalOnboardingInputs();
+    const subjects = selected ? selected.subjects : state.subjects;
+    const acceptedPlan = buildWeeklyPlanProposal({ onboarding, subjects, accepted: true });
+    if (selected) {
+      selected.onboarding = onboarding;
+      selected.weeklyPlan = acceptedPlan;
+    }
+    if (!selected || selected.id === state.activeStudentId) {
+      state.onboarding = onboarding;
+      state.weeklyPlan = acceptedPlan;
+    }
+    saveState();
+    renderStudentPlannerPreview(onboarding, subjects, acceptedPlan);
   };
-  state.students.push(student);
-  state.activeStudentId = student.id;
-  activeStudent = student;
-  state.studentName = student.name;
-  state.studentGrade = student.grade;
-  state.learningProfile = student.learningProfile;
-  state.onboarding = student.onboarding;
-  state.weeklyPlan = null;
-  state.adaptiveLevel = student.adaptiveLevel;
-  state.subjects = [];
-  state.activeSubjectId = null;
-  state.xp = 0;
-  state.xpLog = [];
-  state.evidenceLog = [];
-  saveState();
-  studentModal.classList.remove("open");
-  renderAll();
-};
+}
 
+const manageStudentsBtn = document.getElementById("manageStudentsBtn");
+if (manageStudentsBtn) {
+  manageStudentsBtn.onclick = () => {
+    closeSidebar();
+    renderStudentProfiles();
+    const errEl = document.getElementById("studentFormError");
+    if (errEl) errEl.textContent = "";
+    studentModal?.classList.add("open");
+  };
+}
+
+const closeStudentModalBtn = document.getElementById("closeStudentModalBtn");
+if (closeStudentModalBtn) {
+  closeStudentModalBtn.onclick = () => studentModal?.classList.remove("open");
+}
+
+if (studentProfileSelect) {
+  studentProfileSelect.onchange = () => {
+    const selected = state.students.find((student) => student.id === studentProfileSelect.value);
+    const nameInput = document.getElementById("studentNameInput");
+    const gradeInput = document.getElementById("studentGradeInput");
+    if (nameInput) nameInput.value = selected ? selected.name || "" : "";
+    if (gradeInput) gradeInput.value = selected ? selected.grade || "" : "";
+    fillStudentModalProfileFields(
+      selected ? selected.learningProfile : null,
+      selected ? selected.onboarding : {},
+      selected ? selected.subjects : [],
+      selected ? selected.weeklyPlan : null
+    );
+  };
+}
+
+const loadSeedProfileBtn = document.getElementById("loadSeedProfileBtn");
+if (loadSeedProfileBtn) {
+  loadSeedProfileBtn.onclick = () => {
+    const seed = typeof createSeedLearningProfile === "function" ? createSeedLearningProfile() : safeNormalizeProfile({});
+    const gradeInput = document.getElementById("studentGradeInput");
+    if (gradeInput && !gradeInput.value.trim()) {
+      gradeInput.value = "Computer Engineering & Informatics";
+    }
+    fillStudentModalProfileFields(seed, readStudentModalOnboardingInputs(), state.subjects, state.weeklyPlan);
+  };
+}
+
+const saveStudentBtn = document.getElementById("saveStudentBtn");
+if (saveStudentBtn) {
+  saveStudentBtn.onclick = () => {
+    const selected = state.students.find((student) => student.id === studentProfileSelect?.value);
+    const name = document.getElementById("studentNameInput")?.value.trim() || "";
+    const error = document.getElementById("studentFormError");
+    if (!selected || !name) {
+      if (error) error.textContent = tr("studentNameRequired");
+      return;
+    }
+
+    const previousSubject = getActiveSubject();
+    if (selected.id !== state.activeStudentId && hasUnsummarizedSessionTurns(previousSubject)) {
+      void concludeStudySession({ subject: previousSubject, student: activeStudent, quiet: true });
+    }
+    if (getActiveAssessment().status === "active") interruptSummativeAssessment(getActiveSubject(), "student profile changed");
+
+    selected.name = name;
+    selected.grade = document.getElementById("studentGradeInput")?.value.trim() || "";
+    selected.learningProfile = readStudentModalProfileInputs();
+    selected.onboarding = readStudentModalOnboardingInputs();
+
+    state.activeStudentId = selected.id;
+    activeStudent = selected;
+    state.studentName = selected.name;
+    state.studentGrade = selected.grade;
+    state.learningProfile = selected.learningProfile;
+    state.onboarding = selected.onboarding;
+    state.weeklyPlan = selected.weeklyPlan || null;
+    state.adaptiveLevel = ["beginner", "developing", "proficient", "advanced"].includes(selected.adaptiveLevel)
+      ? selected.adaptiveLevel
+      : "beginner";
+    state.subjects = Array.isArray(selected.subjects) ? selected.subjects : [];
+    state.activeSubjectId = selected.activeSubjectId || (state.subjects[0] && state.subjects[0].id) || null;
+    state.xp = Number(selected.xp) || 0;
+    state.xpLog = Array.isArray(selected.xpLog) ? selected.xpLog : [];
+    state.evidenceLog = Array.isArray(selected.evidenceLog) ? selected.evidenceLog : [];
+
+    saveState();
+    studentModal?.classList.remove("open");
+    renderAll();
+  };
+}
+
+const addStudentBtn = document.getElementById("addStudentBtn");
+if (addStudentBtn) {
+  addStudentBtn.onclick = () => {
+    const name = document.getElementById("studentNameInput")?.value.trim() || "";
+    const error = document.getElementById("studentFormError");
+    if (!name) {
+      if (error) error.textContent = tr("studentNameRequired");
+      return;
+    }
+
+    const previousSubject = getActiveSubject();
+    if (hasUnsummarizedSessionTurns(previousSubject)) {
+      void concludeStudySession({ subject: previousSubject, student: activeStudent, quiet: true });
+    }
+    if (getActiveAssessment().status === "active") interruptSummativeAssessment(getActiveSubject(), "student profile changed");
+
+    const student = {
+      id: `student-${Date.now()}`,
+      name,
+      grade: document.getElementById("studentGradeInput")?.value.trim() || "",
+      adaptiveLevel: "beginner",
+      learningProfile: readStudentModalProfileInputs(),
+      onboarding: readStudentModalOnboardingInputs(),
+      weeklyPlan: null,
+      activeSubjectId: null,
+      xp: 0,
+      xpLog: [],
+      evidenceLog: [],
+      subjects: []
+    };
+
+    state.students.push(student);
+    state.activeStudentId = student.id;
+    activeStudent = student;
+    state.studentName = student.name;
+    state.studentGrade = student.grade;
+    state.learningProfile = student.learningProfile;
+    state.onboarding = student.onboarding;
+    state.weeklyPlan = null;
+    state.adaptiveLevel = student.adaptiveLevel;
+    state.subjects = [];
+    state.activeSubjectId = null;
+    state.xp = 0;
+    state.xpLog = [];
+    state.evidenceLog = [];
+
+    saveState();
+    studentModal?.classList.remove("open");
+    renderAll();
+  };
+}
+
+// Course materials & IndexedDB
 const MATERIAL_DB_NAME = TEST_MODE
   ? "auralearn-v32-course-materials-test"
   : "auralearn-v32-course-materials";
@@ -1783,14 +1987,14 @@ const PDF_JS_WORKER_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legac
 const FFLATE_MODULE_URL = "https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js";
 
 function openMaterialDatabase() {
-  if (!window.indexedDB) throw new Error(t("fileStorageUnavailable"));
+  if (!window.indexedDB) throw new Error(tr("fileStorageUnavailable"));
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(MATERIAL_DB_NAME, 1);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains("files")) request.result.createObjectStore("files");
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error(t("fileStorageFailed")));
+    request.onerror = () => reject(request.error || new Error(tr("fileStorageFailed")));
   });
 }
 
@@ -1801,7 +2005,7 @@ function normalizeCourseText(text) {
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  if (!normalized) throw new Error(t("noReadableText"));
+  if (!normalized) throw new Error(tr("noReadableText"));
   return {
     text: normalized.slice(0, MAX_COURSE_TEXT_LENGTH),
     truncated: normalized.length > MAX_COURSE_TEXT_LENGTH
@@ -1813,7 +2017,7 @@ async function extractOfficeText(file, extension) {
   try {
     zip = await import(FFLATE_MODULE_URL);
   } catch {
-    throw new Error(t("officeParserUnavailable"));
+    throw new Error(tr("officeParserUnavailable"));
   }
   let expandedXmlBytes = 0;
   const archive = zip.unzipSync(new Uint8Array(await file.arrayBuffer()), {
@@ -1823,26 +2027,23 @@ async function extractOfficeText(file, extension) {
         : /^ppt\/slides\/slide\d+\.xml$/i.test(entry.name);
       if (!isCourseText) return false;
       const originalSize = Number(entry.originalSize);
-      if (!Number.isFinite(originalSize) || originalSize < 0) throw new Error(t("courseFileTooComplex"));
+      if (!Number.isFinite(originalSize) || originalSize < 0) throw new Error(tr("courseFileTooComplex"));
       expandedXmlBytes += originalSize;
-      if (expandedXmlBytes > MAX_OFFICE_XML_BYTES) throw new Error(t("courseFileTooComplex"));
+      if (expandedXmlBytes > MAX_OFFICE_XML_BYTES) throw new Error(tr("courseFileTooComplex"));
       return true;
     }
   });
+
   const xmlFiles = extension === "docx"
     ? ["word/document.xml"].filter((name) => archive[name])
     : Object.keys(archive)
       .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
-      .sort((left, right) => {
-        const leftNumber = Number(left.match(/slide(\d+)\.xml$/i)[1]);
-        const rightNumber = Number(right.match(/slide(\d+)\.xml$/i)[1]);
-        return leftNumber - rightNumber;
-      });
+      .sort((left, right) => Number(left.match(/slide(\d+)\.xml$/i)[1]) - Number(right.match(/slide(\d+)\.xml$/i)[1]));
 
   const paragraphs = [];
   for (const name of xmlFiles) {
     const xml = new DOMParser().parseFromString(zip.strFromU8(archive[name]), "application/xml");
-    if (xml.querySelector("parsererror")) throw new Error(t("courseFileUnreadable"));
+    if (xml.querySelector("parsererror")) throw new Error(tr("courseFileUnreadable"));
     if (extension === "pptx") {
       const slideNumber = name.match(/slide(\d+)\.xml$/i)?.[1];
       if (slideNumber) paragraphs.push(`[SLIDE ${slideNumber}]`);
@@ -1862,7 +2063,7 @@ async function extractPdfText(file) {
   try {
     pdfjs = await import(PDF_JS_MODULE_URL);
   } catch {
-    throw new Error(t("pdfParserUnavailable"));
+    throw new Error(tr("pdfParserUnavailable"));
   }
   pdfjs.GlobalWorkerOptions.workerSrc = PDF_JS_WORKER_URL;
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
@@ -1884,7 +2085,7 @@ async function extractPdfText(file) {
 
 async function extractCourseMaterial(file, fileName = file && file.name) {
   if (!file) return null;
-  if (file.size > MAX_COURSE_FILE_BYTES) throw new Error(t("fileTooLarge"));
+  if (file.size > MAX_COURSE_FILE_BYTES) throw new Error(tr("fileTooLarge"));
   const extension = String(fileName || "").split(".").pop().toLowerCase();
   let text;
   if (extension === "txt" || extension === "md") {
@@ -1894,7 +2095,7 @@ async function extractCourseMaterial(file, fileName = file && file.name) {
   } else if (extension === "docx" || extension === "pptx") {
     text = await extractOfficeText(file, extension);
   } else {
-    throw new Error(t("unsupportedFileType"));
+    throw new Error(tr("unsupportedFileType"));
   }
   return normalizeCourseText(text);
 }
@@ -1906,8 +2107,8 @@ async function saveCourseFileRecord(studentId, subjectId, record) {
       const transaction = database.transaction("files", "readwrite");
       transaction.objectStore("files").put(record, `${studentId}:${subjectId}`);
       transaction.oncomplete = resolve;
-      transaction.onerror = () => reject(transaction.error || new Error(t("fileStorageFailed")));
-      transaction.onabort = () => reject(transaction.error || new Error(t("fileStorageFailed")));
+      transaction.onerror = () => reject(transaction.error || new Error(tr("fileStorageFailed")));
+      transaction.onabort = () => reject(transaction.error || new Error(tr("fileStorageFailed")));
     });
   } finally {
     database.close();
@@ -1932,7 +2133,7 @@ async function getCourseFile(studentId, subjectId) {
       const transaction = database.transaction("files", "readonly");
       const request = transaction.objectStore("files").get(`${studentId}:${subjectId}`);
       request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error || new Error(t("fileStorageFailed")));
+      request.onerror = () => reject(request.error || new Error(tr("fileStorageFailed")));
     });
   } finally {
     database.close();
@@ -1942,9 +2143,9 @@ async function getCourseFile(studentId, subjectId) {
 async function getCourseMaterialText(subject) {
   if (!subject.sourceFileName) return "";
   const storedFile = await getCourseFile(state.activeStudentId, subject.id);
-  if (!storedFile) throw new Error(t("courseMaterialMissing"));
+  if (!storedFile) throw new Error(tr("courseMaterialMissing"));
   if (typeof storedFile.extractedText === "string" && storedFile.extractedText.trim()) {
-    return `${storedFile.extractedText}${storedFile.truncated ? `\n[${t("fileTextTruncated")}]` : ""}`;
+    return `${storedFile.extractedText}${storedFile.truncated ? `\n[${tr("fileTextTruncated")}]` : ""}`;
   }
 
   const extracted = await extractCourseMaterial(storedFile.blob, storedFile.name || subject.sourceFileName);
@@ -1953,30 +2154,48 @@ async function getCourseMaterialText(subject) {
     extractedText: extracted.text,
     truncated: extracted.truncated
   });
-  return `${extracted.text}${extracted.truncated ? `\n[${t("fileTextTruncated")}]` : ""}`;
+  return `${extracted.text}${extracted.truncated ? `\n[${tr("fileTextTruncated")}]` : ""}`;
 }
 
 let progressSubjectId = null;
 let progressFileObjectUrl = null;
 const courseProgressModal = document.getElementById("courseProgressModal");
 
+function releaseProgressFileUrl() {
+  if (progressFileObjectUrl) {
+    URL.revokeObjectURL(progressFileObjectUrl);
+    progressFileObjectUrl = null;
+  }
+}
+
 async function openCourseProgress(subjectId) {
   const subject = state.subjects.find((item) => item.id === subjectId);
-  if (!subject) return;
+  if (!subject || !courseProgressModal) return;
   progressSubjectId = subject.id;
-  document.getElementById("progressCourseName").textContent = subject.name;
-  document.getElementById("progressCompletedUnits").value = subject.completedUnits;
-  document.getElementById("progressCompletedUnits").max = subject.totalUnits || "";
-  document.getElementById("progressTotalUnits").value = subject.totalUnits;
-  document.getElementById("progressUnitLabel").value = subject.unitLabel || "pages";
-  document.getElementById("progressCourseFile").value = "";
-  document.getElementById("progressFormError").textContent = "";
-  document.getElementById("progressCourseFileName").textContent = subject.sourceFileName || t("noAttachedFile");
-  document.getElementById("progressCourseFileStatus").textContent = "";
+
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.value = v;
+  };
+  const setTxt = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = v;
+  };
+
+  setTxt("progressCourseName", subject.name);
+  setVal("progressCompletedUnits", subject.completedUnits);
+  const compEl = document.getElementById("progressCompletedUnits");
+  if (compEl) compEl.max = subject.totalUnits || "";
+  setVal("progressTotalUnits", subject.totalUnits);
+  setVal("progressUnitLabel", subject.unitLabel || "pages");
+  setVal("progressCourseFile", "");
+  setTxt("progressFormError", "");
+  setTxt("progressCourseFileName", subject.sourceFileName || tr("noAttachedFile"));
+  setTxt("progressCourseFileStatus", "");
+
   const link = document.getElementById("progressCourseFileLink");
-  if (progressFileObjectUrl) URL.revokeObjectURL(progressFileObjectUrl);
-  progressFileObjectUrl = null;
-  link.hidden = true;
+  releaseProgressFileUrl();
+  if (link) link.hidden = true;
   courseProgressModal.classList.add("open");
 
   if (subject.sourceFileName) {
@@ -1984,34 +2203,39 @@ async function openCourseProgress(subjectId) {
       const storedFile = await getCourseFile(state.activeStudentId, subject.id);
       if (storedFile) {
         const extractedText = typeof storedFile.extractedText === "string" ? storedFile.extractedText : "";
-        document.getElementById("progressCourseFileStatus").textContent = extractedText
-          ? `${t("fileReady", { count: extractedText.length })}${storedFile.truncated ? ` ${t("fileTextTruncated")}` : ""}`
-          : t("fileWillExtract");
+        setTxt(
+          "progressCourseFileStatus",
+          extractedText
+            ? `${tr("fileReady", { count: extractedText.length })}${storedFile.truncated ? ` ${tr("fileTextTruncated")}` : ""}`
+            : tr("fileWillExtract")
+        );
         progressFileObjectUrl = URL.createObjectURL(storedFile.blob);
-        link.href = progressFileObjectUrl;
-        link.download = storedFile.name;
-        link.textContent = `${t("openFile")}: ${storedFile.name}`;
-        link.hidden = false;
+        if (link) {
+          link.href = progressFileObjectUrl;
+          link.download = storedFile.name;
+          link.textContent = `${tr("openFile")}: ${storedFile.name}`;
+          link.hidden = false;
+        }
       } else {
-        document.getElementById("progressFormError").textContent = t("courseMaterialMissing");
+        setTxt("progressFormError", tr("courseMaterialMissing"));
       }
     } catch (error) {
-      document.getElementById("progressFormError").textContent = error.message;
+      setTxt("progressFormError", error.message);
     }
   }
 }
 
-document.getElementById("dashboardCourseList").addEventListener("click", (event) => {
+document.getElementById("dashboardCourseList")?.addEventListener("click", (event) => {
   const manageButton = event.target.closest("[data-manage-course]");
   if (manageButton) {
-    openCourseProgress(manageButton.dataset.manageCourse);
+    void openCourseProgress(manageButton.dataset.manageCourse);
     return;
   }
   const course = event.target.closest("[data-subject-id]");
   if (!course) return;
   const currentSubject = getActiveSubject();
   if (currentSubject && currentSubject.id !== course.dataset.subjectId && hasUnsummarizedSessionTurns(currentSubject)) {
-    void concludeStudySession({ subject: currentSubject, student: activeStudent, reason: "course_switched", quiet: true });
+    void concludeStudySession({ subject: currentSubject, student: activeStudent, quiet: true });
   }
   if (getActiveAssessment(currentSubject).status === "active") {
     interruptSummativeAssessment(currentSubject, "course changed");
@@ -2022,186 +2246,265 @@ document.getElementById("dashboardCourseList").addEventListener("click", (event)
 });
 
 const newSubjectModal = document.getElementById("newSubjectModal");
-document.getElementById("openNewSubjectModal").onclick = () => {
-  document.getElementById("subjectFormError").textContent = "";
-  document.getElementById("newSubjectName").value = "";
-  document.getElementById("newSubjectLevel").value = state.studentGrade || "";
-  document.getElementById("newSubjectGoal").value = "";
-  document.getElementById("newSubjectTotalUnits").value = "0";
-  document.getElementById("newSubjectFile").value = "";
-  document.getElementById("newSubjectFileStatus").textContent = "";
-  newSubjectModal.classList.add("open");
-};
-document.getElementById("closeSubjectModalBtn").onclick = () => newSubjectModal.classList.remove("open");
-document.getElementById("createSubjectBtn").onclick = async () => {
-  const name = document.getElementById("newSubjectName").value.trim();
-  const level = document.getElementById("newSubjectLevel").value.trim() || t("notSet");
-  const goal = document.getElementById("newSubjectGoal").value.trim() || t("createCourseFirst");
-  const color = document.getElementById("newSubjectColor").value;
-  const totalUnits = Number(document.getElementById("newSubjectTotalUnits").value);
-  const unitLabel = document.getElementById("newSubjectUnitLabel").value;
-  const file = document.getElementById("newSubjectFile").files[0];
-  const error = document.getElementById("subjectFormError");
-  if (!name) {
-    error.textContent = t("courseNameRequired");
-    return;
-  }
-  if (!Number.isInteger(totalUnits) || totalUnits < 0) {
-    error.textContent = t("unitCountInvalid");
-    return;
-  }
-
-  const s = {
-    id: "subj-" + Date.now(),
-    name,
-    level,
-    goal,
-    color,
-    totalUnits,
-    completedUnits: 0,
-    lastSummarizedMessageCount: 0,
-    unitLabel,
-    sourceFileName: file ? file.name : "",
-    concepts: [{ name, state: "UNKNOWN", evidenceLevel: 0 }],
-    messages: [{ role: "ai", provider: "AuraLearn v3.2", text: t("newCourseWelcome", { name, level }) }],
-    notes: []
+const openNewSubjectBtn = document.getElementById("openNewSubjectModal");
+if (openNewSubjectBtn) {
+  openNewSubjectBtn.onclick = () => {
+    const setTxt = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = v;
+    };
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = v;
+    };
+    setTxt("subjectFormError", "");
+    setVal("newSubjectName", "");
+    setVal("newSubjectLevel", state.studentGrade || "");
+    setVal("newSubjectGoal", "");
+    setVal("newSubjectTotalUnits", "0");
+    setVal("newSubjectFile", "");
+    setTxt("newSubjectFileStatus", "");
+    newSubjectModal?.classList.add("open");
   };
-  const createButton = document.getElementById("createSubjectBtn");
-  const closeButton = document.getElementById("closeSubjectModalBtn");
-  createButton.disabled = true;
-  closeButton.disabled = true;
-  try {
-    if (file) {
-      const status = document.getElementById("newSubjectFileStatus");
-      status.textContent = t("fileProcessing");
-      const extracted = await extractCourseMaterial(file);
-      status.textContent = `${t("fileReady", { count: extracted.text.length })}${extracted.truncated ? ` ${t("fileTextTruncated")}` : ""}`;
-      await saveCourseFile(state.activeStudentId, s.id, file, extracted);
+}
+
+const closeSubjectModalBtn = document.getElementById("closeSubjectModalBtn");
+if (closeSubjectModalBtn) {
+  closeSubjectModalBtn.onclick = () => newSubjectModal?.classList.remove("open");
+}
+
+const createSubjectBtn = document.getElementById("createSubjectBtn");
+if (createSubjectBtn) {
+  createSubjectBtn.onclick = async () => {
+    const name = document.getElementById("newSubjectName")?.value.trim() || "";
+    const level = document.getElementById("newSubjectLevel")?.value.trim() || tr("notSet");
+    const goal = document.getElementById("newSubjectGoal")?.value.trim() || tr("createCourseFirst");
+    const color = document.getElementById("newSubjectColor")?.value || "#8b78ff";
+    const totalUnits = Number(document.getElementById("newSubjectTotalUnits")?.value);
+    const unitLabel = document.getElementById("newSubjectUnitLabel")?.value || "pages";
+    const file = document.getElementById("newSubjectFile")?.files?.[0];
+    const error = document.getElementById("subjectFormError");
+
+    if (!name) {
+      if (error) error.textContent = tr("courseNameRequired");
+      return;
     }
-  } catch (storageError) {
-    error.textContent = storageError.message;
-    createButton.disabled = false;
-    closeButton.disabled = false;
-    return;
-  }
-  createButton.disabled = false;
-  closeButton.disabled = false;
-  state.subjects.push(s);
-  state.activeSubjectId = s.id;
-  saveState();
-  newSubjectModal.classList.remove("open");
-  renderAll();
-};
-
-document.getElementById("closeCourseProgressBtn").onclick = () => courseProgressModal.classList.remove("open");
-document.getElementById("saveCourseProgressBtn").onclick = async () => {
-  const subject = state.subjects.find((item) => item.id === progressSubjectId);
-  if (!subject) return;
-  const total = Number(document.getElementById("progressTotalUnits").value);
-  const completed = Number(document.getElementById("progressCompletedUnits").value);
-  const file = document.getElementById("progressCourseFile").files[0];
-  const error = document.getElementById("progressFormError");
-  const status = document.getElementById("progressCourseFileStatus");
-  const saveButton = document.getElementById("saveCourseProgressBtn");
-  const closeButton = document.getElementById("closeCourseProgressBtn");
-  if (!Number.isInteger(total) || !Number.isInteger(completed) || total < 0 || completed < 0 || completed > total) {
-    error.textContent = t("progressCountInvalid");
-    return;
-  }
-  saveButton.disabled = true;
-  closeButton.disabled = true;
-  try {
-    if (file) {
-      status.textContent = t("fileProcessing");
-      const extracted = await extractCourseMaterial(file);
-      status.textContent = `${t("fileReady", { count: extracted.text.length })}${extracted.truncated ? ` ${t("fileTextTruncated")}` : ""}`;
-      await saveCourseFile(state.activeStudentId, subject.id, file, extracted);
+    if (!Number.isInteger(totalUnits) || totalUnits < 0) {
+      if (error) error.textContent = tr("unitCountInvalid");
+      return;
     }
-  } catch (storageError) {
-    error.textContent = storageError.message;
-    saveButton.disabled = false;
-    closeButton.disabled = false;
-    return;
-  }
 
-  const previousCompleted = Number(subject.completedUnits) || 0;
-  saveButton.disabled = false;
-  closeButton.disabled = false;
-  subject.totalUnits = total;
-  subject.completedUnits = completed;
-  subject.unitLabel = document.getElementById("progressUnitLabel").value;
-  if (file) subject.sourceFileName = file.name;
-  saveState();
-  if (completed > previousCompleted && hasUnsummarizedSessionTurns(subject)) {
-    void concludeStudySession({ subject, student: activeStudent, reason: "units_progressed", quiet: true });
-  }
-  courseProgressModal.classList.remove("open");
-  renderAll();
-};
+    const s = {
+      id: "subj-" + Date.now(),
+      name,
+      level,
+      goal,
+      color,
+      totalUnits,
+      completedUnits: 0,
+      lastSummarizedMessageCount: 0,
+      unitLabel,
+      sourceFileName: file ? file.name : "",
+      concepts: [{ name, state: "UNKNOWN", evidenceLevel: 0 }],
+      messages: [{ role: "ai", provider: "AuraLearn v3.2", text: tr("newCourseWelcome", { name, level }) }],
+      notes: []
+    };
 
+    const closeButton = document.getElementById("closeSubjectModalBtn");
+    createSubjectBtn.disabled = true;
+    if (closeButton) closeButton.disabled = true;
+
+    try {
+      if (file) {
+        const status = document.getElementById("newSubjectFileStatus");
+        if (status) status.textContent = tr("fileProcessing");
+        const extracted = await extractCourseMaterial(file);
+        if (status) {
+          status.textContent = `${tr("fileReady", { count: extracted.text.length })}${extracted.truncated ? ` ${tr("fileTextTruncated")}` : ""}`;
+        }
+        await saveCourseFile(state.activeStudentId, s.id, file, extracted);
+      }
+    } catch (storageError) {
+      if (error) error.textContent = storageError.message;
+      createSubjectBtn.disabled = false;
+      if (closeButton) closeButton.disabled = false;
+      return;
+    }
+
+    createSubjectBtn.disabled = false;
+    if (closeButton) closeButton.disabled = false;
+    state.subjects.push(s);
+    state.activeSubjectId = s.id;
+    saveState();
+    newSubjectModal?.classList.remove("open");
+    renderAll();
+  };
+}
+
+const closeCourseProgressBtn = document.getElementById("closeCourseProgressBtn");
+if (closeCourseProgressBtn) {
+  closeCourseProgressBtn.onclick = () => {
+    releaseProgressFileUrl();
+    courseProgressModal?.classList.remove("open");
+  };
+}
+
+const saveCourseProgressBtn = document.getElementById("saveCourseProgressBtn");
+if (saveCourseProgressBtn) {
+  saveCourseProgressBtn.onclick = async () => {
+    const subject = state.subjects.find((item) => item.id === progressSubjectId);
+    if (!subject) return;
+    const total = Number(document.getElementById("progressTotalUnits")?.value);
+    const completed = Number(document.getElementById("progressCompletedUnits")?.value);
+    const file = document.getElementById("progressCourseFile")?.files?.[0];
+    const error = document.getElementById("progressFormError");
+    const status = document.getElementById("progressCourseFileStatus");
+    const closeButton = document.getElementById("closeCourseProgressBtn");
+
+    if (!Number.isInteger(total) || !Number.isInteger(completed) || total < 0 || completed < 0 || completed > total) {
+      if (error) error.textContent = tr("progressCountInvalid");
+      return;
+    }
+
+    saveCourseProgressBtn.disabled = true;
+    if (closeButton) closeButton.disabled = true;
+
+    try {
+      if (file) {
+        if (status) status.textContent = tr("fileProcessing");
+        const extracted = await extractCourseMaterial(file);
+        if (status) {
+          status.textContent = `${tr("fileReady", { count: extracted.text.length })}${extracted.truncated ? ` ${tr("fileTextTruncated")}` : ""}`;
+        }
+        await saveCourseFile(state.activeStudentId, subject.id, file, extracted);
+      }
+    } catch (storageError) {
+      if (error) error.textContent = storageError.message;
+      saveCourseProgressBtn.disabled = false;
+      if (closeButton) closeButton.disabled = false;
+      return;
+    }
+
+    const previousCompleted = Number(subject.completedUnits) || 0;
+    saveCourseProgressBtn.disabled = false;
+    if (closeButton) closeButton.disabled = false;
+    subject.totalUnits = total;
+    subject.completedUnits = completed;
+    subject.unitLabel = document.getElementById("progressUnitLabel")?.value || "pages";
+    if (file) subject.sourceFileName = file.name;
+    saveState();
+
+    if (completed > previousCompleted && hasUnsummarizedSessionTurns(subject)) {
+      void concludeStudySession({ subject, student: activeStudent, quiet: true });
+    }
+    releaseProgressFileUrl();
+    courseProgressModal?.classList.remove("open");
+    renderAll();
+  };
+}
+
+// API settings modal
 const apiModal = document.getElementById("apiSettingsModal");
-document.getElementById("openApiSettingsBtn").onclick = () => {
-  closeSidebar();
-  document.getElementById("key-openai").value = apiKeys.openai;
-  document.getElementById("key-gemini").value = apiKeys.gemini;
-  document.getElementById("key-claude").value = apiKeys.claude;
-  document.getElementById("key-copilot").value = apiKeys.copilot;
-  document.getElementById("key-meta").value = apiKeys.meta;
-  apiModal.classList.add("open");
-};
-document.getElementById("closeApiModalBtn").onclick = () => apiModal.classList.remove("open");
-document.getElementById("saveApiKeysBtn").onclick = () => {
-  apiKeys = {
-    openai: document.getElementById("key-openai").value.trim(),
-    gemini: document.getElementById("key-gemini").value.trim(),
-    claude: document.getElementById("key-claude").value.trim(),
-    copilot: document.getElementById("key-copilot").value.trim(),
-    meta: document.getElementById("key-meta").value.trim()
-  };
-  appStorage.setItem(API_KEY_STORAGE, JSON.stringify(apiKeys));
-  apiModal.classList.remove("open");
-};
-
-const snapshotModal = document.getElementById("snapshotModal");
-document.getElementById("snapshotBtn").onclick = () => {
-  closeSidebar();
-  const subj = getActiveSubject();
-  const profile = normalizeLearningProfile(state.learningProfile);
-  const snap = buildLearningSnapshot({
-    studentName: state.studentName,
-    studentGrade: state.studentGrade,
-    subject: subj,
-    profile,
-    onboarding: state.onboarding,
-    planner: state.weeklyPlan,
-    assessment: getActiveAssessment(subj),
-    mode: state.mode,
-    language: state.language,
-    xp: state.xp
-  });
-  document.getElementById("snapshotTextarea").value = snap;
-  snapshotModal.classList.add("open");
-};
-document.getElementById("closeSnapshotBtn").onclick = () => snapshotModal.classList.remove("open");
-document.getElementById("copySnapshotBtn").onclick = () => {
-  navigator.clipboard?.writeText(document.getElementById("snapshotTextarea").value);
-};
-
-document.getElementById("toggleSidebarBtn").onclick = () => {
-  const sidebar = document.getElementById("sidebar");
-  const toggleButton = document.getElementById("toggleSidebarBtn");
-  const backdrop = document.querySelector(".sidebar-backdrop");
-  if (sidebar.classList.contains("open")) {
+const openApiSettingsBtn = document.getElementById("openApiSettingsBtn");
+if (openApiSettingsBtn) {
+  openApiSettingsBtn.onclick = () => {
     closeSidebar();
-    return;
-  }
-  sidebar.classList.add("open");
-  sidebar.setAttribute("aria-hidden", "false");
-  toggleButton.setAttribute("aria-expanded", "true");
-  if (backdrop) backdrop.classList.add("open");
-};
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = v || "";
+    };
+    setVal("key-openai", apiKeys.openai);
+    setVal("key-gemini", apiKeys.gemini);
+    setVal("key-claude", apiKeys.claude);
+    setVal("key-copilot", apiKeys.copilot);
+    setVal("key-meta", apiKeys.meta);
+    apiModal?.classList.add("open");
+  };
+}
 
-document.getElementById("closeSidebarBtn").onclick = closeSidebar;
+const closeApiModalBtn = document.getElementById("closeApiModalBtn");
+if (closeApiModalBtn) {
+  closeApiModalBtn.onclick = () => apiModal?.classList.remove("open");
+}
+
+const saveApiKeysBtn = document.getElementById("saveApiKeysBtn");
+if (saveApiKeysBtn) {
+  saveApiKeysBtn.onclick = () => {
+    const getVal = (id) => document.getElementById(id)?.value.trim() || "";
+    apiKeys = {
+      openai: getVal("key-openai"),
+      gemini: getVal("key-gemini"),
+      claude: getVal("key-claude"),
+      copilot: getVal("key-copilot"),
+      meta: getVal("key-meta")
+    };
+    appStorage.setItem(API_KEY_STORAGE, JSON.stringify(apiKeys));
+    apiModal?.classList.remove("open");
+  };
+}
+
+// Snapshot modal
+const snapshotModal = document.getElementById("snapshotModal");
+const snapshotBtn = document.getElementById("snapshotBtn");
+if (snapshotBtn) {
+  snapshotBtn.onclick = () => {
+    closeSidebar();
+    const subj = getActiveSubject();
+    const profile = safeNormalizeProfile(state.learningProfile);
+    const snap = typeof buildLearningSnapshot === "function"
+      ? buildLearningSnapshot({
+          studentName: state.studentName,
+          studentGrade: state.studentGrade,
+          subject: subj,
+          profile,
+          onboarding: state.onboarding,
+          planner: state.weeklyPlan,
+          assessment: getActiveAssessment(subj),
+          mode: state.mode,
+          language: state.language,
+          xp: state.xp
+        })
+      : JSON.stringify({ student: state.studentName, subject: subj.name, xp: state.xp }, null, 2);
+
+    const area = document.getElementById("snapshotTextarea");
+    if (area) area.value = snap;
+    snapshotModal?.classList.add("open");
+  };
+}
+
+const closeSnapshotBtn = document.getElementById("closeSnapshotBtn");
+if (closeSnapshotBtn) {
+  closeSnapshotBtn.onclick = () => snapshotModal?.classList.remove("open");
+}
+
+const copySnapshotBtn = document.getElementById("copySnapshotBtn");
+if (copySnapshotBtn) {
+  copySnapshotBtn.onclick = () => {
+    const val = document.getElementById("snapshotTextarea")?.value || "";
+    navigator.clipboard?.writeText(val);
+  };
+}
+
+// Sidebar & keyboard shortcuts
+const toggleSidebarBtn = document.getElementById("toggleSidebarBtn");
+if (toggleSidebarBtn) {
+  toggleSidebarBtn.onclick = () => {
+    const sidebar = document.getElementById("sidebar");
+    const backdrop = document.querySelector(".sidebar-backdrop");
+    if (!sidebar) return;
+    if (sidebar.classList.contains("open")) {
+      closeSidebar();
+      return;
+    }
+    sidebar.classList.add("open");
+    sidebar.setAttribute("aria-hidden", "false");
+    toggleSidebarBtn.setAttribute("aria-expanded", "true");
+    backdrop?.classList.add("open");
+  };
+}
+
+const closeSidebarBtn = document.getElementById("closeSidebarBtn");
+if (closeSidebarBtn) closeSidebarBtn.onclick = closeSidebar;
 
 const sidebarBackdrop = document.createElement("button");
 sidebarBackdrop.type = "button";
@@ -2212,19 +2515,28 @@ document.body.appendChild(sidebarBackdrop);
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  document.querySelectorAll(".modal.open").forEach((modal) => modal.classList.remove("open"));
-  const sidebar = document.getElementById("sidebar");
-  if (sidebar.classList.contains("open")) {
+  document.querySelectorAll(".modal.open").forEach((modal) => {
+    if (modal.id === "courseProgressModal") releaseProgressFileUrl();
+    modal.classList.remove("open");
+  });
+  if (document.getElementById("sidebar")?.classList.contains("open")) {
     closeSidebar();
   }
 });
 
-document.getElementById("mobileProfileBtn").onclick = () => {
-  document.getElementById("studentModal").classList.add("open");
-};
+const mobileProfileBtn = document.getElementById("mobileProfileBtn");
+if (mobileProfileBtn) {
+  mobileProfileBtn.onclick = () => studentModal?.classList.add("open");
+}
 
 function escapeHtml(str) {
-  return String(str).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  return String(str ?? "").replace(/[&<>"']/g, (m) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[m]));
 }
 
 function isIOSDevice() {
@@ -2242,6 +2554,9 @@ function getInstallPlatform() {
 }
 
 async function saveBlobForUser(blob, filename) {
+  const ios = isIOSDevice();
+  const openedWindow = ios ? window.open("", "_blank") : null;
+
   const file = typeof File === "function" ? new File([blob], filename, { type: blob.type }) : null;
   let canShareFile = false;
   if (file && typeof navigator.canShare === "function") {
@@ -2251,25 +2566,30 @@ async function saveBlobForUser(blob, filename) {
       console.error("AuraLearn could not check file-sharing support:", error);
     }
   }
+
   if (file && canShareFile && typeof navigator.share === "function") {
     try {
       await navigator.share({ files: [file], title: filename });
+      openedWindow?.close();
       return;
     } catch (error) {
-      if (error.name === "AbortError") return;
+      if (error.name === "AbortError") {
+        openedWindow?.close();
+        return;
+      }
       console.error("AuraLearn file sharing failed; trying browser download:", error);
     }
   }
 
   const url = URL.createObjectURL(blob);
-  if (isIOSDevice()) {
-    const openedWindow = window.open(url, "_blank");
+  if (ios) {
     if (!openedWindow) {
       URL.revokeObjectURL(url);
-      window.alert(t("iosDownloadPopupBlocked"));
+      window.alert(tr("iosDownloadPopupBlocked"));
       return;
     }
-    window.alert(t("iosDownloadInstructions"));
+    openedWindow.location.href = url;
+    window.alert(tr("iosDownloadInstructions"));
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
     return;
   }
@@ -2283,10 +2603,11 @@ async function saveBlobForUser(blob, filename) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// PWA install
 let deferredPrompt = window.auralearnInstallPrompt || null;
 const installBtn = document.getElementById("installAppBtn");
 const mobileInstallBtn = document.getElementById("installAppMobileBtn");
-const installButtons = [installBtn, mobileInstallBtn];
+const installButtons = [installBtn, mobileInstallBtn].filter(Boolean);
 const isStandalone = window.matchMedia("(display-mode: standalone)").matches ||
   window.navigator.standalone === true;
 
@@ -2313,6 +2634,7 @@ window.addEventListener("beforeinstallprompt", (e) => {
     button.hidden = false;
   });
 });
+
 window.addEventListener("appinstalled", () => {
   deferredPrompt = null;
   window.auralearnInstallPrompt = null;
@@ -2320,6 +2642,7 @@ window.addEventListener("appinstalled", () => {
     button.hidden = true;
   });
 });
+
 const promptAppInstall = async (targetPlatform = getInstallPlatform()) => {
   const isHttpSecureContext = window.location.protocol === "https:" ||
     (window.location.protocol === "http:" &&
@@ -2342,9 +2665,10 @@ const promptAppInstall = async (targetPlatform = getInstallPlatform()) => {
       window.alert("On Windows, open AuraLearn in Microsoft Edge or Chrome, open the browser menu, and choose “Apps” → “Install AuraLearn.” An EXE/MSI installer is not currently available.");
       return;
     }
-    window.alert(t("installInstructions"));
+    window.alert(tr("installInstructions"));
     return;
   }
+
   const promptEvent = deferredPrompt;
   installButtons.forEach((button) => {
     button.disabled = true;
@@ -2363,12 +2687,13 @@ const promptAppInstall = async (targetPlatform = getInstallPlatform()) => {
     });
   }
 };
+
 installButtons.forEach((button) => {
-  button.addEventListener("click", () => promptAppInstall());
+  button.addEventListener("click", () => void promptAppInstall());
 });
 
 document.querySelectorAll(".platform-install-action").forEach((button) => {
-  button.addEventListener("click", () => promptAppInstall(button.dataset.platform));
+  button.addEventListener("click", () => void promptAppInstall(button.dataset.platform));
 });
 
 function renderAll() {
