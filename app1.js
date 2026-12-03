@@ -1126,7 +1126,7 @@ For an actual adaptive response, select an external provider and add its API key
         };
 
     const r = await fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKeys.gemini)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(apiKeys.gemini)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
