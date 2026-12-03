@@ -1101,40 +1101,59 @@ For an actual adaptive response, select an external provider and add its API key
 
   if (provider === "gemini") {
     if (!apiKeys.gemini) throw new Error("Enter your Gemini API key in Settings.");
-    const geminiContents = history.map((message, index) => ({
-      role: message.role === "assistant" ? "model" : "user",
-      parts: [
-        { text: message.content },
-        ...(index === history.length - 1
-          ? mediaAttachments.map((attachment) => ({
-              inlineData: { mimeType: attachment.mimeType, data: attachment.base64 }
-            }))
-          : [])
-      ]
-    }));
 
-    const geminiPayload = typeof buildGeminiGenerateContentPayload === "function"
-      ? buildGeminiGenerateContentPayload({
-          systemInstructionText: sysPrompt,
-          contents: geminiContents,
-          generationConfig: taskConfig.generationConfig
-        })
-      : {
-          system_instruction: { parts: [{ text: sysPrompt }] },
-          contents: geminiContents,
-          ...(taskConfig.generationConfig ? { generationConfig: taskConfig.generationConfig } : {})
-        };
+    const normalizedHistory = history.filter((m, idx) =>
+      !(idx === history.length - 1 && m.role === "assistant")
+    );
+
+    const formattedTurns = normalizedHistory.map((message, index) => {
+      const isLast = index === normalizedHistory.length - 1;
+      const parts = [{ type: "text", text: message.content }];
+      if (isLast && message.role === "user" && mediaAttachments.length) {
+        mediaAttachments.forEach((attachment) => {
+          parts.push({
+            type: attachment.mimeType.startsWith("audio/") ? "audio" : "video",
+            data: attachment.base64,
+            mime_type: attachment.mimeType
+          });
+        });
+      }
+      return {
+        role: message.role === "assistant" ? "model" : "user",
+        content: parts
+      };
+    });
+
+    const interactionPayload = {
+      model: "gemini-3.5-flash-lite",
+      system_instruction: sysPrompt,
+      input: formattedTurns.length === 1 && !mediaAttachments.length
+        ? formattedTurns[0].content[0].text
+        : formattedTurns,
+      store: false
+    };
 
     const r = await fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(apiKeys.gemini)}`,
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(geminiPayload)
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKeys.gemini
+        },
+        body: JSON.stringify(interactionPayload)
       }
     );
     const d = await readAIResponse(r, "Gemini");
-    return requireAIText(d.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join(""), "Gemini");
+
+    const outputs = Array.isArray(d.outputs) ? d.outputs : [];
+    const replyText = outputs
+      .filter((step) => step && step.type === "text" && typeof step.text === "string")
+      .map((step) => step.text)
+      .join("\n") ||
+      (typeof d.output_text === "string" ? d.output_text : "");
+
+    return requireAIText(replyText, "Gemini");
   }
 
   if (provider === "claude") {
