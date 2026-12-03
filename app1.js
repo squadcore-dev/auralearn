@@ -39,25 +39,25 @@ const WORLD_LANGUAGES = [
 
 const CODE_TEMPLATES = {
   javascript: { ext: "js", sample: "function solve(n) {\n  return n * (n + 1) / 2;\n}\nconsole.log(solve(5));" },
-  typescript: { ext: "ts", sample: "function greet(topic: string): string {\n  return `Studying: ${topic}`;\n}\nconsole.log(greet('AuraLearn v3.2'));" },
+  typescript: { ext: "ts", sample: "function greet(topic: string): string {\n  return `Studying: ${topic}`;\n}\nconsole.log(greet('AuraLearn v3.4'));" },
   python: { ext: "py", sample: "def factorial(n: int) -> int:\n    return 1 if n <= 1 else n * factorial(n - 1)\n\nprint(factorial(5))" },
-  cpp: { ext: "cpp", sample: "#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << \"AuraLearn v3.2 C++ Ready\" << endl;\n    return 0;\n}" },
-  c: { ext: "c", sample: "#include <stdio.h>\n\nint main(void) {\n    printf(\"AuraLearn v3.2 C Ready\\n\");\n    return 0;\n}" },
-  java: { ext: "java", sample: "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"AuraLearn v3.2 Java Ready\");\n    }\n}" },
-  csharp: { ext: "cs", sample: "using System;\nclass Program {\n    static void Main() {\n        Console.WriteLine(\"AuraLearn v3.2 C# Ready\");\n    }\n}" },
-  html: { ext: "html", sample: "<!DOCTYPE html>\n<html>\n<body>\n  <h1>AuraLearn v3.2</h1>\n</body>\n</html>" },
+  cpp: { ext: "cpp", sample: "#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << \"AuraLearn v3.4 C++ Ready\" << endl;\n    return 0;\n}" },
+  c: { ext: "c", sample: "#include <stdio.h>\n\nint main(void) {\n    printf(\"AuraLearn v3.4 C Ready\\n\");\n    return 0;\n}" },
+  java: { ext: "java", sample: "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"AuraLearn v3.4 Java Ready\");\n    }\n}" },
+  csharp: { ext: "cs", sample: "using System;\nclass Program {\n    static void Main() {\n        Console.WriteLine(\"AuraLearn v3.4 C# Ready\");\n    }\n}" },
+  html: { ext: "html", sample: "<!DOCTYPE html>\n<html>\n<body>\n  <h1>AuraLearn v3.4</h1>\n</body>\n</html>" },
   css: { ext: "css", sample: ".card {\n  border: 1px solid #d4af37;\n  border-radius: 10px;\n  padding: 16px;\n}" },
   sql: { ext: "sql", sample: "SELECT concept_name, mastery_state\nFROM student_knowledge\nWHERE mastery_state != 'MASTERED';" },
-  php: { ext: "php", sample: "<?php\necho \"AuraLearn v3.2 PHP Ready\";\n?>" },
-  go: { ext: "go", sample: "package main\nimport \"fmt\"\nfunc main() {\n    fmt.Println(\"AuraLearn v3.2 Go Ready\")\n}" },
-  rust: { ext: "rs", sample: "fn main() {\n    println!(\"AuraLearn v3.2 Rust Ready\");\n}" },
-  kotlin: { ext: "kt", sample: "fun main() {\n    println(\"AuraLearn v3.2 Kotlin Ready\")\n}" },
-  swift: { ext: "swift", sample: "import Foundation\nprint(\"AuraLearn v3.2 Swift Ready\")" },
-  bash: { ext: "sh", sample: "#!/usr/bin/env bash\necho \"AuraLearn v3.2 Shell Ready\"" }
+  php: { ext: "php", sample: "<?php\necho \"AuraLearn v3.4 PHP Ready\";\n?>" },
+  go: { ext: "go", sample: "package main\nimport \"fmt\"\nfunc main() {\n    fmt.Println(\"AuraLearn v3.4 Go Ready\")\n}" },
+  rust: { ext: "rs", sample: "fn main() {\n    println!(\"AuraLearn v3.4 Rust Ready\");\n}" },
+  kotlin: { ext: "kt", sample: "fun main() {\n    println(\"AuraLearn v3.4 Kotlin Ready\")\n}" },
+  swift: { ext: "swift", sample: "import Foundation\nprint(\"AuraLearn v3.4 Swift Ready\")" },
+  bash: { ext: "sh", sample: "#!/usr/bin/env bash\necho \"AuraLearn v3.4 Shell Ready\"" }
 };
 
-const STORAGE_KEY = "auralearn_v32_state";
-const API_KEY_STORAGE = "auralearn_v32_api_keys";
+const STORAGE_KEY = "auralearn_v34_state";
+const API_KEY_STORAGE = "auralearn_v34_api_keys";
 const TEST_MODE = new URL(window.location.href).searchParams.get("auratest") === "1";
 window.AURALEARN_TEST_MODE = TEST_MODE;
 
@@ -922,9 +922,8 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
   const evidenceSignature = normalizeEvidenceText(userText || proposal.evidence);
   if (!evidenceSignature) return false;
 
-  if (assessmentContext?.status === "active" && assessmentContext.type === "summative") {
-    proposal.independentEvidence = false;
-  }
+  const isSummative = assessmentContext?.status === "active" && assessmentContext.type === "summative";
+  const effectiveIndependent = isSummative ? false : proposal.independentEvidence;
 
   const evidenceRecord = {
     id: `ev-${userTurnId}`,
@@ -932,7 +931,7 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
     subjectId: subj.id,
     concept: normalizedName,
     evidenceLevel: proposal.evidenceLevel,
-    independent: proposal.independentEvidence,
+    independent: effectiveIndependent,
     signature: evidenceSignature,
     assessmentType: assessmentContext?.type || "formative",
     evidence: proposal.evidence,
@@ -958,8 +957,7 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
 
   if (!Array.isArray(subj.concepts)) subj.concepts = [];
   const concept = existingConcept || { name: proposal.concept, state: "UNKNOWN", evidenceLevel: 0 };
-  const isSummative = assessmentContext?.status === "active" && assessmentContext.type === "summative";
-  const assisted = !proposal.independentEvidence;
+  const assisted = !effectiveIndependent;
 
   const transition = typeof transitionConceptState === "function"
     ? transitionConceptState({
@@ -982,9 +980,9 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
 
   const reviewOutcome = transition.downgraded || ["UNKNOWN", "DEVELOPING"].includes(transition.state)
     ? "failed"
-    : proposal.evidenceLevel >= 4
+    : transition.evidenceLevel >= 4
       ? "transfer"
-      : proposal.evidenceLevel >= 3
+      : transition.evidenceLevel >= 3
         ? "confident"
         : "hesitation";
 
@@ -997,9 +995,9 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
   }
   if (!existingConcept) subj.concepts.push(concept);
 
-  const rewardTier = proposal.evidenceLevel >= 4 ? 4 : proposal.evidenceLevel >= 3 ? 3 : 0;
+  const rewardTier = transition.evidenceLevel >= 4 ? 4 : transition.evidenceLevel >= 3 ? 3 : 0;
   const rewardId = `mastery-reward:${subj.id}:${normalizedName}:level${rewardTier}`;
-  const xpAmount = proposal.evidenceLevel >= 4 ? 20 : proposal.evidenceLevel >= 3 ? 10 : 0;
+  const xpAmount = transition.evidenceLevel >= 4 ? 20 : transition.evidenceLevel >= 3 ? 10 : 0;
 
   let earnedXp = 0;
   if (typeof awardSessionXp === "function") {
@@ -1008,7 +1006,7 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
       xpLog: state.xpLog,
       rewardId,
       amount: xpAmount,
-      independent: proposal.independentEvidence && !isSummative,
+      independent: effectiveIndependent && !isSummative,
       createdAt: evidenceRecord.createdAt
     });
     state.xp = xpResult.xp;
@@ -1022,6 +1020,8 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
   renderDashboard();
 
   proposal.state = transition.state;
+  proposal.evidenceLevel = transition.evidenceLevel;
+  proposal.independentEvidence = effectiveIndependent;
   proposal.independentEvidenceCount = independentCount;
   proposal.xpDelta = earnedXp;
   proposal.completedUnits = subj.completedUnits ?? 0;
@@ -1493,7 +1493,7 @@ if (exportSubjectBtn) {
   exportSubjectBtn.onclick = async () => {
     const subj = getActiveSubject();
     const blob = new Blob([JSON.stringify(subj, null, 2)], { type: "application/json" });
-    await saveBlobForUser(blob, `${subj.name.replace(/\s+/g, "_")}_v32.json`);
+    await saveBlobForUser(blob, `${subj.name.replace(/\s+/g, "_")}_v34.json`);
   };
 }
 
@@ -1602,7 +1602,6 @@ document.getElementById("assessmentTypeSelect")?.addEventListener("change", (eve
   }
 });
 
-// Programming language lab
 const codeLangSelect = document.getElementById("codeLangSelect");
 const codeEditorArea = document.getElementById("codeEditorArea");
 if (codeLangSelect && codeEditorArea) {
@@ -1664,7 +1663,6 @@ if (askTutorCodeBtn) {
   };
 }
 
-// Tabs & navigation
 document.querySelectorAll(".tab").forEach((tabEl) => {
   tabEl.onclick = () => {
     document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
@@ -1717,7 +1715,6 @@ document.querySelectorAll("[data-view]").forEach((item) => {
   item.addEventListener("click", () => setActiveView(item.dataset.view));
 });
 
-// Student profiles modal
 const studentModal = document.getElementById("studentModal");
 const studentProfileSelect = document.getElementById("studentProfileSelect");
 
@@ -1975,10 +1972,9 @@ if (addStudentBtn) {
   };
 }
 
-// Course materials & IndexedDB
 const MATERIAL_DB_NAME = TEST_MODE
-  ? "auralearn-v32-course-materials-test"
-  : "auralearn-v32-course-materials";
+  ? "auralearn-v34-course-materials-test"
+  : "auralearn-v34-course-materials";
 const MAX_COURSE_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_COURSE_TEXT_LENGTH = 30000;
 const MAX_OFFICE_XML_BYTES = 10 * 1024 * 1024;
@@ -2306,7 +2302,7 @@ if (createSubjectBtn) {
       unitLabel,
       sourceFileName: file ? file.name : "",
       concepts: [{ name, state: "UNKNOWN", evidenceLevel: 0 }],
-      messages: [{ role: "ai", provider: "AuraLearn v3.2", text: tr("newCourseWelcome", { name, level }) }],
+      messages: [{ role: "ai", provider: "AuraLearn v3.4", text: tr("newCourseWelcome", { name, level }) }],
       notes: []
     };
 
@@ -2403,7 +2399,6 @@ if (saveCourseProgressBtn) {
   };
 }
 
-// API settings modal
 const apiModal = document.getElementById("apiSettingsModal");
 const openApiSettingsBtn = document.getElementById("openApiSettingsBtn");
 if (openApiSettingsBtn) {
@@ -2443,7 +2438,6 @@ if (saveApiKeysBtn) {
   };
 }
 
-// Snapshot modal
 const snapshotModal = document.getElementById("snapshotModal");
 const snapshotBtn = document.getElementById("snapshotBtn");
 if (snapshotBtn) {
@@ -2485,7 +2479,6 @@ if (copySnapshotBtn) {
   };
 }
 
-// Sidebar & keyboard shortcuts
 const toggleSidebarBtn = document.getElementById("toggleSidebarBtn");
 if (toggleSidebarBtn) {
   toggleSidebarBtn.onclick = () => {
@@ -2603,7 +2596,6 @@ async function saveBlobForUser(blob, filename) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// PWA install
 let deferredPrompt = window.auralearnInstallPrompt || null;
 const installBtn = document.getElementById("installAppBtn");
 const mobileInstallBtn = document.getElementById("installAppMobileBtn");

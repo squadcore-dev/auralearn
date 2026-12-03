@@ -1,5 +1,5 @@
 {
-  "name": "AuraLearn v3.2 — Adaptive AI Tutor",
+  "name": "AuraLearn v3.4 — Adaptive AI Tutor",
   "short_name": "AuraLearn",
   "description": "Adaptive AI Tutor with multi-language support, per-subject workspaces, multi-AI integration, and coding lab.",
   "id": "./",
@@ -11,6 +11,12 @@
   "theme_color": "#0b1020",
   "categories": ["education", "productivity"],
   "icons": [
+    {
+      "src": "./auralearn-app-icon-500.png",
+      "sizes": "500x500",
+      "type": "image/png",
+      "purpose": "any"
+    },
     {
       "src": "./auralearn-app-icon-192.png",
       "sizes": "192x192",
