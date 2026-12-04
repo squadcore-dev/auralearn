@@ -1131,7 +1131,6 @@ For an actual adaptive response, select an external provider and add its API key
     const interactionPayload = {
       model: "gemini-3.5-flash-lite",
       system_instruction: sysPrompt,
-      ...(isSinglePlainText ? {} : { input_format: "step_list" }),
       input: isSinglePlainText ? formattedTurns[0].content[0].text : formattedTurns,
       store: false
     };
