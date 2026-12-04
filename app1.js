@@ -1149,12 +1149,50 @@ For an actual adaptive response, select an external provider and add its API key
     );
     const d = await readAIResponse(r, "Gemini");
 
-    const outputs = Array.isArray(d.outputs) ? d.outputs : [];
-    const replyText = outputs
+    // The Interactions REST API returns generated content in `steps`, usually
+    // as a `model_output` step containing one or more `{ type: "text" }` parts.
+    // `output_text` is also exposed by some API responses/SDKs, so keep it as
+    // a fallback for compatibility with both response shapes.
+    if (d.status && !["completed", "in_progress"].includes(d.status)) {
+      const detail = d.error?.message || d.message || d.status;
+      throw new Error(`Gemini interaction ${d.status}: ${detail}`);
+    }
+
+    const collectTextParts = (items) => {
+      if (!Array.isArray(items)) return "";
+      return items
+        .filter((item) => item && (item.type === "text" || item.type === "output_text"))
+        .map((item) => typeof item.text === "string" ? item.text : "")
+        .filter(Boolean)
+        .join("\n");
+    };
+
+    const steps = Array.isArray(d.steps) ? d.steps : [];
+    const stepText = steps
+      .filter((step) => step && ["model_output", "text", "output_text"].includes(step.type))
+      .map((step) => {
+        if (typeof step.text === "string") return step.text;
+        return collectTextParts(step.content) || collectTextParts(step.output);
+      })
+      .filter(Boolean)
+      .join("\n");
+
+    const legacyOutputs = Array.isArray(d.outputs) ? d.outputs : [];
+    const legacyText = legacyOutputs
       .filter((step) => step && step.type === "text" && typeof step.text === "string")
       .map((step) => step.text)
-      .join("\n") ||
-      (typeof d.output_text === "string" ? d.output_text : "");
+      .join("\n");
+
+    const replyText = [
+      typeof d.output_text === "string" ? d.output_text : "",
+      stepText,
+      legacyText
+    ].find((value) => value && value.trim()) || "";
+
+    if (!replyText) {
+      const responseKeys = Object.keys(d || {}).join(", ") || "none";
+      throw new Error(`Gemini returned no text. Response status: ${d.status || "unknown"}. Fields: ${responseKeys}. Check the model output and API response details.`);
+    }
 
     return requireAIText(replyText, "Gemini");
   }
