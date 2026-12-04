@@ -1,4 +1,4 @@
-const CACHE_NAME = "auralearn-v34-cache-v1";
+const CACHE_NAME = "auralearn-v34-cache-v14";
 const FILES = [
   "./",
   "./index.html",
@@ -7,6 +7,11 @@ const FILES = [
   "./auralearn-v34-engine.js",
   "./learning-profile1.js",
   "./ui-translations1.js",
+  "./firebase-config.js",
+  "./firebase.js",
+  "./auth/auth-bootstrap.js",
+  "./auth/auth-service.js",
+  "./auth/data-service.js",
   "./app1.js",
   "./manifest1.json",
   "./auralearn-app-icon-500.png",
@@ -33,8 +38,22 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+function withPopupCompatibleOpenerPolicy(response) {
+  if (!response || !response.ok || response.type === "opaque") return response;
+  const headers = new Headers(response.headers);
+  headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const requestUrl = new URL(event.request.url);
+  if (requestUrl.origin !== self.location.origin) return;
+  const isDocumentNavigation = event.request.mode === "navigate";
 
   event.respondWith(
     fetch(event.request)
@@ -43,8 +62,11 @@ self.addEventListener("fetch", (event) => {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }
-        return response;
+        return isDocumentNavigation ? withPopupCompatibleOpenerPolicy(response) : response;
       })
-      .catch(() => caches.match(event.request))
+      .catch(async () => {
+        const response = await caches.match(event.request);
+        return isDocumentNavigation ? withPopupCompatibleOpenerPolicy(response) : response;
+      })
   );
 });

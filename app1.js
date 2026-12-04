@@ -57,8 +57,18 @@ const CODE_TEMPLATES = {
 };
 
 const STORAGE_KEY = "auralearn_v34_state";
-const API_KEY_STORAGE = "auralearn_v34_api_keys";
 const TEST_MODE = new URL(window.location.href).searchParams.get("auratest") === "1";
+
+function getCurrentAuthUid() {
+  return window.auralearnAuth?.uid || window.auralearnCurrentUser?.uid || (TEST_MODE ? "test-user" : "");
+}
+
+function getApiKeyStorageKey(uid = getCurrentAuthUid()) {
+  return `auralearn_v34_api_keys_${uid || "guest"}`;
+}
+
+const AUTH_UID = getCurrentAuthUid();
+const API_KEY_STORAGE = getApiKeyStorageKey(AUTH_UID);
 window.AURALEARN_TEST_MODE = TEST_MODE;
 
 const tr = (key, params) => (typeof window.t === "function" ? window.t(key, params) : key);
@@ -86,14 +96,14 @@ function readStoredJson(key, fallback) {
   }
 }
 
-let state = readStoredJson(STORAGE_KEY, {
+const defaultState = {
   language: "en",
   provider: "demo",
   mode: "DEEP LEARNING",
   aiTask: "tutor",
   activeSubjectId: TEST_MODE ? "subj-test" : "subj-core",
   studentName: TEST_MODE ? "Test Student" : "Learner",
-  studentGrade: TEST_MODE ? "" : "Computer Engineering & Informatics",
+  studentGrade: "",
   learningProfile: TEST_MODE
     ? (typeof createEmptyLearningProfile === "function" ? createEmptyLearningProfile() : {})
     : (typeof createSeedLearningProfile === "function" ? createSeedLearningProfile() : {}),
@@ -103,9 +113,9 @@ let state = readStoredJson(STORAGE_KEY, {
   subjects: [
     {
       id: TEST_MODE ? "subj-test" : "subj-core",
-      name: TEST_MODE ? "Test Subject" : "Software Engineering and Algorithms",
-      level: TEST_MODE ? "Test Level" : "University / Advanced",
-      goal: TEST_MODE ? "Fixture-only learning validation" : "Deep understanding, diagnosis, and independent application",
+      name: TEST_MODE ? "Test Subject" : "General learning",
+      level: TEST_MODE ? "Test Level" : "Choose your learning level",
+      goal: TEST_MODE ? "Fixture-only learning validation" : "Build understanding and practice applying the topic",
       color: "#d4af37",
       totalUnits: 0,
       completedUnits: 0,
@@ -136,7 +146,11 @@ let state = readStoredJson(STORAGE_KEY, {
       ]
     }
   ]
-});
+};
+
+let state = TEST_MODE
+  ? readStoredJson(STORAGE_KEY, defaultState)
+  : (window.AURALEARN_INITIAL_STATE || defaultState);
 
 const validLanguageCodes = new Set(WORLD_LANGUAGES.filter((l) => l.code !== "he" && l.code !== "iw").map((l) => l.code));
 state.language = validLanguageCodes.has(state.language) ? state.language : "en";
@@ -162,8 +176,22 @@ function safeNormalizeOnboarding(onboarding) {
         : { age: "", country: "", weeklyCommittedHours: 0, commuteKmOneWay: 0, transportation: "none" });
 }
 
+function migrateLegacyGeneralDefaults(subject) {
+  if (
+    subject.name === "Software Engineering and Algorithms" &&
+    subject.level === "University / Advanced" &&
+    /deep understanding|independent application/i.test(subject.goal || "")
+  ) {
+    subject.name = "General learning";
+    subject.level = "Choose your learning level";
+    subject.goal = "Build understanding and practice applying the topic";
+  }
+  return subject;
+}
+
 function normalizeStoredState() {
   if (!Array.isArray(state.students)) state.students = [];
+  if (state.studentGrade === "Computer Engineering & Informatics") state.studentGrade = "";
   state.mode = VALID_MODES.includes(state.mode) ? state.mode : "DEEP LEARNING";
   state.aiTask = ["tutor", "verify", "plan", "assess"].includes(state.aiTask) ? state.aiTask : "tutor";
   state.xp = Number.isFinite(Number(state.xp)) ? Math.max(0, Math.min(1000000, Math.floor(Number(state.xp)))) : 0;
@@ -173,6 +201,9 @@ function normalizeStoredState() {
     fallbackToSeed: !TEST_MODE && !state.students.length
   });
   state.onboarding = safeNormalizeOnboarding(state.onboarding);
+  if (!state.contextSharing || typeof state.contextSharing !== "object") {
+    state.contextSharing = { shareLearnerProfile: true, shareWorkspaceContext: true };
+  }
 
   for (const student of state.students) {
     student.id = typeof student.id === "string" && student.id ? student.id : `student-${Date.now()}`;
@@ -191,6 +222,22 @@ function normalizeStoredState() {
     student.subjects = Array.isArray(student.subjects) ? student.subjects : [];
 
     for (const subject of student.subjects) {
+      migrateLegacyGeneralDefaults(subject);
+      if (!Array.isArray(subject.sessions)) subject.sessions = [];
+      subject.sessions = subject.sessions.filter((session) => session && typeof session === "object");
+      if (!subject.sessions.length) {
+        const firstSessionId = `session-${subject.id || "course"}-1`;
+        subject.sessions.push({
+          id: firstSessionId,
+          name: "Session 1",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          messages: Array.isArray(subject.messages) ? subject.messages.map((message) => ({ ...message })) : []
+        });
+      }
+      if (!subject.activeSessionId) {
+        subject.activeSessionId = subject.sessions[0]?.id || null;
+      }
       subject.messages = Array.isArray(subject.messages) ? subject.messages : [];
       subject.notes = Array.isArray(subject.notes) ? subject.notes : [];
       subject.concepts = Array.isArray(subject.concepts) ? subject.concepts : [];
@@ -210,11 +257,28 @@ function normalizeStoredState() {
 
 normalizeStoredState();
 
+if (Array.isArray(state.subjects)) {
+  for (const subject of state.subjects) {
+    migrateLegacyGeneralDefaults(subject);
+    if (!Array.isArray(subject.sessions)) subject.sessions = [];
+    if (!subject.sessions.length) {
+      subject.sessions.push({
+        id: `session-${subject.id || "course"}-1`,
+        name: "Session 1",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        messages: Array.isArray(subject.messages) ? subject.messages.map((message) => ({ ...message })) : []
+      });
+      subject.activeSessionId = subject.sessions[0].id;
+    }
+  }
+}
+
 if (!Array.isArray(state.students) || !state.students.length) {
   const legacyStudent = {
     id: TEST_MODE ? "student-test" : "student-default",
     name: state.studentName || (TEST_MODE ? "Test Student" : "Learner"),
-    grade: state.studentGrade || (TEST_MODE ? "" : "Computer Engineering & Informatics"),
+    grade: state.studentGrade || "",
     adaptiveLevel: "beginner",
     learningProfile: safeNormalizeProfile(state.learningProfile, { fallbackToSeed: !TEST_MODE }),
     onboarding: safeNormalizeOnboarding(state.onboarding),
@@ -223,7 +287,7 @@ if (!Array.isArray(state.students) || !state.students.length) {
     xp: Number(state.xp) || 0,
     xpLog: Array.isArray(state.xpLog) ? state.xpLog : [],
     evidenceLog: Array.isArray(state.evidenceLog) ? state.evidenceLog : [],
-    subjects: Array.isArray(state.subjects) ? state.subjects : []
+    subjects: (Array.isArray(state.subjects) ? state.subjects : []).map(migrateLegacyGeneralDefaults)
   };
   state.students = [legacyStudent];
   state.activeStudentId = legacyStudent.id;
@@ -264,6 +328,16 @@ let chatAttachments = [];
 
 function saveState() {
   activeStudent = state.students.find((student) => student.id === state.activeStudentId) || activeStudent;
+  for (const subject of state.subjects) {
+    if (!Array.isArray(subject.sessions)) subject.sessions = [];
+    const activeSession = subject.sessions.find((session) => session.id === subject.activeSessionId);
+    if (activeSession && subject.id === state.activeSubjectId) {
+      activeSession.messages = Array.isArray(subject.messages)
+        ? subject.messages.map((message) => ({ ...message }))
+        : [];
+      activeSession.updatedAt = new Date().toISOString();
+    }
+  }
   state.learningProfile = safeNormalizeProfile(state.learningProfile);
   state.onboarding = safeNormalizeOnboarding(state.onboarding);
   activeStudent.subjects = state.subjects;
@@ -280,8 +354,70 @@ function saveState() {
     evidenceLog: state.evidenceLog,
     subjects: state.subjects
   });
-  appStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (TEST_MODE) {
+    appStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } else {
+    queueCloudSave();
+  }
 }
+
+let cloudSaveTimer = null;
+let cloudSavePromise = Promise.resolve();
+let cloudSaveRequested = false;
+
+function setCloudSyncStatus(message, failed = false) {
+  const status = document.getElementById("cloudSyncStatus");
+  if (!status) return;
+  status.textContent = message;
+  status.dataset.state = failed ? "error" : "ok";
+  const retryButton = document.getElementById("cloudSyncRetryBtn");
+  if (retryButton) retryButton.hidden = !failed;
+}
+
+function queueCloudSave() {
+  const uid = getCurrentAuthUid();
+  if (!window.auralearnData || !uid) {
+    setCloudSyncStatus("Cloud account unavailable. Changes were not saved.", true);
+    return;
+  }
+  cloudSaveRequested = true;
+  setCloudSyncStatus("Saving securely…");
+  window.clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = window.setTimeout(() => {
+    void flushCloudSave().catch((error) => {
+      setCloudSyncStatus(`Save failed: ${error.message}`, true);
+    });
+  }, 600);
+}
+
+function flushCloudSave() {
+  window.clearTimeout(cloudSaveTimer);
+  if (TEST_MODE) return Promise.resolve();
+  const uid = getCurrentAuthUid();
+  if (!window.auralearnData || !uid) {
+    return Promise.reject(new Error("Sign in required before syncing to cloud."));
+  }
+  cloudSaveRequested = true;
+  cloudSavePromise = cloudSavePromise.catch(() => {}).then(async () => {
+    while (cloudSaveRequested) {
+      cloudSaveRequested = false;
+      setCloudSyncStatus("Saving securely…");
+      await window.auralearnData.saveAppState(uid, state);
+      if (window.AURALEARN_IMPORT_LEGACY) {
+        window.localStorage.setItem("auralearn_v34_legacy_owner_uid", uid);
+        window.AURALEARN_IMPORT_LEGACY = false;
+      }
+    }
+    setCloudSyncStatus("All changes saved");
+  });
+  return cloudSavePromise;
+}
+window.flushCloudSave = flushCloudSave;
+document.getElementById("cloudSyncRetryBtn")?.addEventListener("click", () => {
+  void flushCloudSave().catch((error) => {
+    setCloudSyncStatus(`Save failed: ${error.message}`, true);
+  });
+});
 
 async function cleanupTestEnvironment() {
   if (!TEST_MODE) {
@@ -577,18 +713,31 @@ function renderDashboard() {
           const concepts = subject.concepts || [];
           const progress = subject.totalUnits ? Math.round((subject.completedUnits / subject.totalUnits) * 100) : null;
           const subjectColor = /^#[0-9a-f]{6}$/i.test(subject.color) ? subject.color : "#8b78ff";
+          const activeSession = (subject.sessions || []).find((session) => session.id === subject.activeSessionId);
+          const sessionLabel = activeSession?.name || tr("currentSession");
           return `
             <div class="course-entry">
               <button type="button" class="course-row ${subject.id === activeSubject.id ? "selected" : ""}" data-subject-id="${escapeHtml(subject.id)}">
                 <span class="course-icon" style="--course-color:${subjectColor}">${escapeHtml(subject.name.slice(0, 1).toUpperCase())}</span>
                 <span class="course-info">
                   <strong>${escapeHtml(subject.name)}</strong>
-                  <span>${subject.totalUnits ? `${subject.completedUnits}/${subject.totalUnits} ${tr(subject.unitLabel || "pages")}` : tr("notTracked")} · ${concepts.length} ${tr(concepts.length === 1 ? "concept" : "concepts")}</span>
+                  <span>${escapeHtml(sessionLabel)} · ${subject.totalUnits ? `${subject.completedUnits}/${subject.totalUnits} ${tr(subject.unitLabel || "pages")}` : tr("notTracked")}</span>
                   <span class="course-progress"><i style="width:${progress || 0}%"></i></span>
                 </span>
                 <span class="course-percent">${progress === null ? "—" : `${progress}%`}</span>
               </button>
-              <button type="button" class="course-progress-manage" data-manage-course="${escapeHtml(subject.id)}" aria-label="${tr("updateCourseProgress")}">✎</button>
+              <div class="course-actions">
+                <button type="button" class="course-progress-manage" data-course-menu="${escapeHtml(subject.id)}" aria-label="${tr("courseActions")}" aria-expanded="false">⋯</button>
+                <div class="course-action-menu" data-course-menu-panel="${escapeHtml(subject.id)}" hidden>
+                  <button type="button" data-rename-course="${escapeHtml(subject.id)}">${tr("renameCourse")}</button>
+                  <button type="button" data-rename-session="${escapeHtml(subject.id)}">${tr("renameSession")}</button>
+                  <button type="button" data-manage-course="${escapeHtml(subject.id)}">${tr("updateCourseProgress")}</button>
+                  <button type="button" data-share-course="${escapeHtml(subject.id)}">${tr("shareCourse")}</button>
+                  <button type="button" data-share-session="${escapeHtml(subject.id)}">${tr("shareSession")}</button>
+                  <button type="button" class="danger" data-delete-session="${escapeHtml(subject.id)}">${tr("deleteSession")}</button>
+                  <button type="button" class="danger" data-delete-course="${escapeHtml(subject.id)}">${tr("deleteCourse")}</button>
+                </div>
+              </div>
             </div>
           `;
         }).join("")
@@ -780,7 +929,7 @@ async function buildActiveTaskConfig(taskOrOptions = {}) {
   if (routedTask === "plan" || routedTask === "assess") {
     return buildTaskConfig({
       taskType: routedTask,
-      onboarding: state.onboarding,
+      onboarding: state.contextSharing.shareLearnerProfile ? state.onboarding : {},
       planner: state.weeklyPlan,
       sessionContext: {
         subjectName: subj.name,
@@ -793,15 +942,18 @@ async function buildActiveTaskConfig(taskOrOptions = {}) {
     });
   }
 
-  const authNotes = (subj.notes || [])
+  const shareWorkspaceContext = state.contextSharing.shareWorkspaceContext !== false;
+  const authNotes = shareWorkspaceContext ? (subj.notes || [])
     .map((n) => `[${n.authoritative ? "PRIMARY" : "NOTE"}] ${n.title}: ${n.content}`)
-    .join("\n");
-  const courseMaterial = typeof getCourseMaterialText === "function" ? await getCourseMaterialText(subj) : "";
+    .join("\n") : "";
+  const courseMaterial = shareWorkspaceContext && typeof getCourseMaterialText === "function"
+    ? await getCourseMaterialText(subj)
+    : "";
 
   return buildTaskConfig({
     taskType: "tutor",
-    profile: safeNormalizeProfile(state.learningProfile),
-    onboarding: state.onboarding,
+    profile: state.contextSharing.shareLearnerProfile ? safeNormalizeProfile(state.learningProfile) : createEmptyLearningProfile(),
+    onboarding: state.contextSharing.shareLearnerProfile ? state.onboarding : {},
     planner: state.weeklyPlan,
     sessionContext: {
       subjectName: subj.name,
@@ -1109,8 +1261,6 @@ For an actual adaptive response, select an external provider and add its API key
       !(idx === history.length - 1 && m.role === "assistant")
     );
 
-    // The steps-based Interactions API expects Step objects, not legacy
-    // Turn objects. Use user_input/model_output step types for stateless history.
     const formattedSteps = normalizedHistory.map((message, index) => {
       const isLast = index === normalizedHistory.length - 1;
       const parts = [{ type: "text", text: message.content }];
@@ -1150,10 +1300,6 @@ For an actual adaptive response, select an external provider and add its API key
     );
     const d = await readAIResponse(r, "Gemini");
 
-    // The Interactions REST API returns generated content in `steps`, usually
-    // as a `model_output` step containing one or more `{ type: "text" }` parts.
-    // `output_text` is also exposed by some API responses/SDKs, so keep it as
-    // a fallback for compatibility with both response shapes.
     if (d.status && !["completed", "in_progress"].includes(d.status)) {
       const detail = d.error?.message || d.message || d.status;
       throw new Error(`Gemini interaction ${d.status}: ${detail}`);
@@ -1328,9 +1474,6 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
       ...(attachments.context.length ? { attachmentContext: attachments.context } : {})
     });
 
-    // A greeting by itself is not a learning request. Reply briefly and wait
-    // for the learner to choose a topic instead of letting the tutor infer one
-    // from the saved profile, course, or learning history.
     const greetingOnly = attachments.items.length === 0 &&
       /^(?:h+i+|h+y+|hello+|hey+|good\s+(?:morning|afternoon|evening)|مرحبا|مرحباً|أهلا|أهلًا|اهلا|السلام\s+عليكم)[.!؟?,\s]*$/i.test(text);
     const greetingReply = state.language === "ar"
@@ -1784,6 +1927,12 @@ document.querySelectorAll("[data-view]").forEach((item) => {
   item.addEventListener("click", () => setActiveView(item.dataset.view));
 });
 
+document.querySelectorAll(".start-session-btn").forEach((button) => {
+  button.addEventListener("click", () => {
+    void startNewSession();
+  });
+});
+
 const studentModal = document.getElementById("studentModal");
 const studentProfileSelect = document.getElementById("studentProfileSelect");
 
@@ -1937,10 +2086,6 @@ const loadSeedProfileBtn = document.getElementById("loadSeedProfileBtn");
 if (loadSeedProfileBtn) {
   loadSeedProfileBtn.onclick = () => {
     const seed = typeof createSeedLearningProfile === "function" ? createSeedLearningProfile() : safeNormalizeProfile({});
-    const gradeInput = document.getElementById("studentGradeInput");
-    if (gradeInput && !gradeInput.value.trim()) {
-      gradeInput.value = "Computer Engineering & Informatics";
-    }
     fillStudentModalProfileFields(seed, readStudentModalOnboardingInputs(), state.subjects, state.weeklyPlan);
   };
 }
@@ -1999,6 +2144,10 @@ if (addStudentBtn) {
       if (error) error.textContent = tr("studentNameRequired");
       return;
     }
+    if (state.students.length >= 10) {
+      if (error) error.textContent = tr("studentProfileLimit");
+      return;
+    }
 
     const previousSubject = getActiveSubject();
     if (hasUnsummarizedSessionTurns(previousSubject)) {
@@ -2052,6 +2201,10 @@ const MAX_OFFICE_XML_BYTES = 10 * 1024 * 1024;
 const PDF_JS_MODULE_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.mjs";
 const PDF_JS_WORKER_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.worker.mjs";
 const FFLATE_MODULE_URL = "https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js";
+
+function getCourseFileOwnerId() {
+  return getCurrentAuthUid() || state.activeStudentId || "guest";
+}
 
 function openMaterialDatabase() {
   if (!window.indexedDB) throw new Error(tr("fileStorageUnavailable"));
@@ -2207,16 +2360,36 @@ async function getCourseFile(studentId, subjectId) {
   }
 }
 
+async function deleteCourseFile(studentId, subjectId) {
+  if (!window.indexedDB) return;
+  const database = await openMaterialDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction("files", "readwrite");
+      transaction.objectStore("files").delete(`${studentId}:${subjectId}`);
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error(tr("fileStorageFailed")));
+      transaction.onabort = () => reject(transaction.error || new Error(tr("fileStorageFailed")));
+    });
+  } finally {
+    database.close();
+  }
+}
+
 async function getCourseMaterialText(subject) {
   if (!subject.sourceFileName) return "";
-  const storedFile = await getCourseFile(state.activeStudentId, subject.id);
+  const ownerId = getCourseFileOwnerId();
+  let storedFile = await getCourseFile(ownerId, subject.id);
+  if (!storedFile && state.activeStudentId) {
+    storedFile = await getCourseFile(state.activeStudentId, subject.id);
+  }
   if (!storedFile) throw new Error(tr("courseMaterialMissing"));
   if (typeof storedFile.extractedText === "string" && storedFile.extractedText.trim()) {
     return `${storedFile.extractedText}${storedFile.truncated ? `\n[${tr("fileTextTruncated")}]` : ""}`;
   }
 
   const extracted = await extractCourseMaterial(storedFile.blob, storedFile.name || subject.sourceFileName);
-  await saveCourseFileRecord(state.activeStudentId, subject.id, {
+  await saveCourseFileRecord(ownerId, subject.id, {
     ...storedFile,
     extractedText: extracted.text,
     truncated: extracted.truncated
@@ -2227,6 +2400,79 @@ async function getCourseMaterialText(subject) {
 let progressSubjectId = null;
 let progressFileObjectUrl = null;
 const courseProgressModal = document.getElementById("courseProgressModal");
+
+async function shareCourse(subjectId) {
+  const subject = state.subjects.find((item) => item.id === subjectId);
+  if (!subject) return;
+  const payload = JSON.stringify({
+    app: "AuraLearn",
+    version: "3.4",
+    course: subject
+  }, null, 2);
+  const blob = new Blob([payload], { type: "application/json" });
+  const filename = `${subject.name.replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_+|_+$/g, "") || "AuraLearn_course"}_v34.json`;
+  await saveBlobForUser(blob, filename);
+}
+
+async function deleteCourse(subjectId) {
+  const subject = state.subjects.find((item) => item.id === subjectId);
+  if (!subject) return;
+  if (!window.confirm(tr("confirmDeleteCourse", { name: subject.name }))) return;
+  if (getActiveAssessment(subject).status === "active") interruptSummativeAssessment(subject, "course deleted");
+  const uid = getCurrentAuthUid();
+  try {
+    if (window.auralearnData?.deleteWorkspace && uid) {
+      await window.auralearnData.deleteWorkspace(uid, subjectId);
+    }
+    await deleteCourseFile(uid || state.activeStudentId || "guest", subjectId);
+  } catch (error) {
+    window.alert(`Could not delete the course: ${error.message}`);
+    return;
+  }
+  state.subjects = state.subjects.filter((item) => item.id !== subjectId);
+  if (state.activeSubjectId === subjectId) {
+    state.activeSubjectId = state.subjects[0]?.id || null;
+  }
+  saveState();
+  renderAll();
+}
+
+async function startNewSession() {
+  const subject = getActiveSubject();
+  if (!subject || !subject.id) {
+    newSubjectModal?.classList.add("open");
+    return;
+  }
+  if (!Array.isArray(subject.sessions)) subject.sessions = [];
+  if (subject.sessions.length >= 20) {
+    window.alert(tr("sessionLimit"));
+    return;
+  }
+  if (hasUnsummarizedSessionTurns(subject)) {
+    await concludeStudySession({ subject, student: activeStudent, quiet: true });
+  }
+  const sessionNumber = subject.sessions.length + 1;
+  const session = {
+    id: `session-${subject.id}-${Date.now()}`,
+    name: `${tr("session")} ${sessionNumber}`,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    messages: []
+  };
+  subject.sessions.push(session);
+  subject.activeSessionId = session.id;
+  subject.messages = [{
+    role: "ai",
+    provider: "AuraLearn v3.4",
+    text: tr("newSessionWelcome", { name: subject.name })
+  }];
+  subject.lastSummarizedMessageCount = 0;
+  if (subject.assessment) subject.assessment.status = "idle";
+  chatAttachments = [];
+  saveState();
+  renderAll();
+  setActiveView("tutor");
+}
 
 function releaseProgressFileUrl() {
   if (progressFileObjectUrl) {
@@ -2250,6 +2496,9 @@ async function openCourseProgress(subjectId) {
   };
 
   setTxt("progressCourseName", subject.name);
+  setVal("progressCourseNameInput", subject.name);
+  setVal("progressCourseLevelInput", subject.level || "");
+  setVal("progressCourseGoalInput", subject.goal || "");
   setVal("progressCompletedUnits", subject.completedUnits);
   const compEl = document.getElementById("progressCompletedUnits");
   if (compEl) compEl.max = subject.totalUnits || "";
@@ -2267,7 +2516,7 @@ async function openCourseProgress(subjectId) {
 
   if (subject.sourceFileName) {
     try {
-      const storedFile = await getCourseFile(state.activeStudentId, subject.id);
+      const storedFile = await getCourseFile(getCourseFileOwnerId(), subject.id);
       if (storedFile) {
         const extractedText = typeof storedFile.extractedText === "string" ? storedFile.extractedText : "";
         setTxt(
@@ -2292,7 +2541,95 @@ async function openCourseProgress(subjectId) {
   }
 }
 
-document.getElementById("dashboardCourseList")?.addEventListener("click", (event) => {
+document.getElementById("dashboardCourseList")?.addEventListener("click", async (event) => {
+  const menuButton = event.target.closest("[data-course-menu]");
+  if (menuButton) {
+    event.stopPropagation();
+    const subjectId = menuButton.dataset.courseMenu;
+    const panel = document.querySelector(`[data-course-menu-panel="${CSS.escape(subjectId)}"]`);
+    const isOpen = panel && !panel.hidden;
+    document.querySelectorAll("[data-course-menu-panel]").forEach((item) => { item.hidden = true; });
+    document.querySelectorAll("[data-course-menu]").forEach((item) => item.setAttribute("aria-expanded", "false"));
+    if (panel) {
+      panel.hidden = isOpen;
+      menuButton.setAttribute("aria-expanded", isOpen ? "false" : "true");
+    }
+    return;
+  }
+
+  const renameButton = event.target.closest("[data-rename-course]");
+  if (renameButton) {
+    void openCourseProgress(renameButton.dataset.renameCourse);
+    return;
+  }
+
+  const renameSessionButton = event.target.closest("[data-rename-session]");
+  if (renameSessionButton) {
+    const subject = state.subjects.find((item) => item.id === renameSessionButton.dataset.renameSession);
+    const session = subject?.sessions?.find((item) => item.id === subject.activeSessionId);
+    if (subject && session) {
+      const nextName = window.prompt(tr("renameSession"), session.name);
+      if (nextName && nextName.trim()) {
+        session.name = nextName.trim();
+        saveState();
+        renderAll();
+      }
+    }
+    return;
+  }
+
+  const shareSessionButton = event.target.closest("[data-share-session]");
+  if (shareSessionButton) {
+    const subject = state.subjects.find((item) => item.id === shareSessionButton.dataset.shareSession);
+    const session = subject?.sessions?.find((item) => item.id === subject.activeSessionId);
+    if (subject && session) {
+      const blob = new Blob([JSON.stringify({ app: "AuraLearn", version: "3.4", course: subject.name, session }, null, 2)], { type: "application/json" });
+      void saveBlobForUser(blob, `${session.name.replace(/\s+/g, "_")}.json`);
+    }
+    return;
+  }
+
+  const deleteSessionButton = event.target.closest("[data-delete-session]");
+  if (deleteSessionButton) {
+    const subject = state.subjects.find((item) => item.id === deleteSessionButton.dataset.deleteSession);
+    const session = subject?.sessions?.find((item) => item.id === subject.activeSessionId);
+    const uid = getCurrentAuthUid();
+    if (subject && session && window.confirm(tr("confirmDeleteSession", { name: session.name }))) {
+      try {
+        if (window.auralearnData?.deleteSession && uid) {
+          await window.auralearnData.deleteSession(uid, subject.id, session.id);
+        }
+      } catch (error) {
+        window.alert(`Could not delete the session: ${error.message}`);
+        return;
+      }
+      subject.sessions = subject.sessions.filter((item) => item.id !== session.id);
+      if (!subject.sessions.length) {
+        subject.activeSessionId = null;
+        subject.messages = [];
+      } else {
+        subject.activeSessionId = subject.sessions[subject.sessions.length - 1].id;
+        subject.messages = (subject.sessions.find((item) => item.id === subject.activeSessionId)?.messages || []).map((message) => ({ ...message }));
+      }
+      subject.lastSummarizedMessageCount = 0;
+      saveState();
+      renderAll();
+    }
+    return;
+  }
+
+  const shareButton = event.target.closest("[data-share-course]");
+  if (shareButton) {
+    void shareCourse(shareButton.dataset.shareCourse);
+    return;
+  }
+
+  const deleteButton = event.target.closest("[data-delete-course]");
+  if (deleteButton) {
+    void deleteCourse(deleteButton.dataset.deleteCourse);
+    return;
+  }
+
   const manageButton = event.target.closest("[data-manage-course]");
   if (manageButton) {
     void openCourseProgress(manageButton.dataset.manageCourse);
@@ -2356,6 +2693,10 @@ if (createSubjectBtn) {
       if (error) error.textContent = tr("courseNameRequired");
       return;
     }
+    if (state.students.reduce((count, student) => count + (student.subjects || []).length, 0) >= 20) {
+      if (error) error.textContent = tr("workspaceLimit");
+      return;
+    }
     if (!Number.isInteger(totalUnits) || totalUnits < 0) {
       if (error) error.textContent = tr("unitCountInvalid");
       return;
@@ -2389,7 +2730,7 @@ if (createSubjectBtn) {
         if (status) {
           status.textContent = `${tr("fileReady", { count: extracted.text.length })}${extracted.truncated ? ` ${tr("fileTextTruncated")}` : ""}`;
         }
-        await saveCourseFile(state.activeStudentId, s.id, file, extracted);
+        await saveCourseFile(getCourseFileOwnerId(), s.id, file, extracted);
       }
     } catch (storageError) {
       if (error) error.textContent = storageError.message;
@@ -2427,7 +2768,12 @@ if (saveCourseProgressBtn) {
     const error = document.getElementById("progressFormError");
     const status = document.getElementById("progressCourseFileStatus");
     const closeButton = document.getElementById("closeCourseProgressBtn");
+    const newName = document.getElementById("progressCourseNameInput")?.value.trim();
 
+    if (!newName) {
+      if (error) error.textContent = tr("courseNameRequired");
+      return;
+    }
     if (!Number.isInteger(total) || !Number.isInteger(completed) || total < 0 || completed < 0 || completed > total) {
       if (error) error.textContent = tr("progressCountInvalid");
       return;
@@ -2443,7 +2789,7 @@ if (saveCourseProgressBtn) {
         if (status) {
           status.textContent = `${tr("fileReady", { count: extracted.text.length })}${extracted.truncated ? ` ${tr("fileTextTruncated")}` : ""}`;
         }
-        await saveCourseFile(state.activeStudentId, subject.id, file, extracted);
+        await saveCourseFile(getCourseFileOwnerId(), subject.id, file, extracted);
       }
     } catch (storageError) {
       if (error) error.textContent = storageError.message;
@@ -2455,6 +2801,9 @@ if (saveCourseProgressBtn) {
     const previousCompleted = Number(subject.completedUnits) || 0;
     saveCourseProgressBtn.disabled = false;
     if (closeButton) closeButton.disabled = false;
+    subject.name = newName;
+    subject.level = document.getElementById("progressCourseLevelInput")?.value.trim() || tr("notSet");
+    subject.goal = document.getElementById("progressCourseGoalInput")?.value.trim() || tr("createCourseFirst");
     subject.totalUnits = total;
     subject.completedUnits = completed;
     subject.unitLabel = document.getElementById("progressUnitLabel")?.value || "pages";
@@ -2475,6 +2824,8 @@ const openApiSettingsBtn = document.getElementById("openApiSettingsBtn");
 if (openApiSettingsBtn) {
   openApiSettingsBtn.onclick = () => {
     closeSidebar();
+    const activeKeyStore = getApiKeyStorageKey();
+    apiKeys = readStoredJson(activeKeyStore, apiKeys);
     const setVal = (id, v) => {
       const el = document.getElementById(id);
       if (el) el.value = v || "";
@@ -2494,6 +2845,14 @@ if (closeApiModalBtn) {
 }
 
 const saveApiKeysBtn = document.getElementById("saveApiKeysBtn");
+const shareLearnerProfileCheck = document.getElementById("shareLearnerProfileCheck");
+const shareWorkspaceContextCheck = document.getElementById("shareWorkspaceContextCheck");
+if (shareLearnerProfileCheck) {
+  shareLearnerProfileCheck.checked = state.contextSharing.shareLearnerProfile !== false;
+}
+if (shareWorkspaceContextCheck) {
+  shareWorkspaceContextCheck.checked = state.contextSharing.shareWorkspaceContext !== false;
+}
 if (saveApiKeysBtn) {
   saveApiKeysBtn.onclick = () => {
     const getVal = (id) => document.getElementById(id)?.value.trim() || "";
@@ -2504,7 +2863,12 @@ if (saveApiKeysBtn) {
       copilot: getVal("key-copilot"),
       meta: getVal("key-meta")
     };
-    appStorage.setItem(API_KEY_STORAGE, JSON.stringify(apiKeys));
+    appStorage.setItem(getApiKeyStorageKey(), JSON.stringify(apiKeys));
+    state.contextSharing = {
+      shareLearnerProfile: Boolean(shareLearnerProfileCheck?.checked),
+      shareWorkspaceContext: Boolean(shareWorkspaceContextCheck?.checked)
+    };
+    saveState();
     apiModal?.classList.remove("open");
   };
 }
@@ -2690,7 +3054,6 @@ installButtons.forEach((button) => {
 });
 
 window.addEventListener("beforeinstallprompt", (e) => {
-  e.preventDefault();
   deferredPrompt = e;
   window.auralearnInstallPrompt = e;
   installButtons.forEach((button) => {
@@ -2768,5 +3131,9 @@ function renderAll() {
   renderAssessmentStatus();
 }
 
+window.auralearnRenderAll = renderAll;
+window.auralearnQueueCloudSave = queueCloudSave;
+
 initLanguages();
 renderAll();
+if (!TEST_MODE && getCurrentAuthUid()) queueCloudSave();

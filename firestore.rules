@@ -1,0 +1,389 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedInAs(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function boundedString(value, maximum) {
+      return value is string && value.size() <= maximum;
+    }
+
+    function validTimestampOrString(value, maxStringLen) {
+      return value is timestamp || boundedString(value, maxStringLen);
+    }
+
+    function validUserProfile(userId) {
+      return request.resource.data.keys().hasAll([
+          "uid", "email", "displayName", "photoURL", "createdAt", "lastLoginAt"
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          "uid", "email", "displayName", "photoURL", "createdAt", "lastLoginAt"
+        ]) &&
+        request.resource.data.uid == userId &&
+        boundedString(request.resource.data.email, 320) &&
+        boundedString(request.resource.data.displayName, 120) &&
+        boundedString(request.resource.data.photoURL, 2048) &&
+        validTimestampOrString(request.resource.data.createdAt, 60) &&
+        validTimestampOrString(request.resource.data.lastLoginAt, 60);
+    }
+
+    function validLearningProfileObject(value) {
+      return value is map &&
+        value.keys().hasAll([
+          "academic_background", "cognitive_style", "explanation_preferences", "learning_history"
+        ]) &&
+        value.keys().hasOnly([
+          "academic_background", "cognitive_style", "explanation_preferences", "learning_history"
+        ]) &&
+        boundedString(value.academic_background, 800) &&
+        boundedString(value.cognitive_style, 800) &&
+        boundedString(value.explanation_preferences, 800) &&
+        (boundedString(value.learning_history, 1500) || value.learning_history is list);
+    }
+
+    function validStudent(value) {
+      return value is map &&
+        value.keys().hasAll([
+          "id", "name", "grade", "adaptiveLevel", "learningProfile", "onboarding",
+          "weeklyPlan", "activeSubjectId", "xp", "xpLog", "evidenceLog"
+        ]) &&
+        value.keys().hasOnly([
+          "id", "name", "grade", "adaptiveLevel", "learningProfile", "onboarding",
+          "weeklyPlan", "activeSubjectId", "xp", "xpLog", "evidenceLog"
+        ]) &&
+        boundedString(value.id, 120) &&
+        boundedString(value.name, 120) &&
+        boundedString(value.grade, 120) &&
+        value.adaptiveLevel in ["beginner", "developing", "proficient", "advanced"] &&
+        validLearningProfileObject(value.learningProfile) &&
+        (boundedString(value.onboarding, 12000) || value.onboarding is map) &&
+        (boundedString(value.weeklyPlan, 20000) || value.weeklyPlan is map || value.weeklyPlan == null) &&
+        boundedString(value.activeSubjectId, 120) &&
+        value.xp is int && value.xp >= 0 && value.xp <= 1000000 &&
+        (boundedString(value.xpLog, 20000) || value.xpLog is list) &&
+        (boundedString(value.evidenceLog, 40000) || value.evidenceLog is list);
+    }
+
+    function validStudentList(students) {
+      return students is list &&
+        students.size() <= 10 &&
+        (students.size() < 1 || validStudent(students[0])) &&
+        (students.size() < 2 || validStudent(students[1])) &&
+        (students.size() < 3 || validStudent(students[2])) &&
+        (students.size() < 4 || validStudent(students[3])) &&
+        (students.size() < 5 || validStudent(students[4])) &&
+        (students.size() < 6 || validStudent(students[5])) &&
+        (students.size() < 7 || validStudent(students[6])) &&
+        (students.size() < 8 || validStudent(students[7])) &&
+        (students.size() < 9 || validStudent(students[8])) &&
+        (students.size() < 10 || validStudent(students[9]));
+    }
+
+    function validLearningProfile(userId) {
+      return request.resource.data.keys().hasAll([
+          "ownerId", "activeStudentId", "students", "globalLearningContext", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          "ownerId", "activeStudentId", "students", "globalLearningContext", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.ownerId == userId &&
+        boundedString(request.resource.data.activeStudentId, 120) &&
+        validStudentList(request.resource.data.students) &&
+        boundedString(request.resource.data.globalLearningContext, 12000) &&
+        validTimestampOrString(request.resource.data.createdAt, 60) &&
+        validTimestampOrString(request.resource.data.updatedAt, 60);
+    }
+
+    function validSettings(userId) {
+      return request.resource.data.keys().hasAll([
+          "ownerId", "language", "provider", "mode", "aiTask", "contextSharing", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          "ownerId", "language", "provider", "mode", "aiTask", "contextSharing", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.ownerId == userId &&
+        boundedString(request.resource.data.language, 12) &&
+        request.resource.data.provider in ["demo", "openai", "gemini", "claude", "copilot", "meta"] &&
+        request.resource.data.mode in [
+          "DEEP LEARNING", "QUICK REVIEW", "GUIDED PRACTICE", "INDEPENDENT CHALLENGE",
+          "EXAM PREPARATION", "KNOWLEDGE RECOVERY", "REVISION"
+        ] &&
+        request.resource.data.aiTask in ["tutor", "verify", "plan", "assess"] &&
+        request.resource.data.contextSharing is map &&
+        request.resource.data.contextSharing.keys().hasAll([
+          "shareLearnerProfile", "shareWorkspaceContext"
+        ]) &&
+        request.resource.data.contextSharing.keys().hasOnly([
+          "shareLearnerProfile", "shareWorkspaceContext"
+        ]) &&
+        request.resource.data.contextSharing.shareLearnerProfile is bool &&
+        request.resource.data.contextSharing.shareWorkspaceContext is bool &&
+        validTimestampOrString(request.resource.data.createdAt, 60) &&
+        validTimestampOrString(request.resource.data.updatedAt, 60);
+    }
+
+    function validWorkspace(userId, workspaceId) {
+      return request.resource.data.keys().hasAll([
+          "ownerId", "studentId", "title", "description", "systemContext", "level", "color",
+          "totalUnits", "completedUnits", "unitLabel", "assessment",
+          "sourceFileName", "activeSessionId", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          "ownerId", "studentId", "title", "description", "systemContext", "level", "color",
+          "totalUnits", "completedUnits", "unitLabel", "assessment",
+          "sourceFileName", "activeSessionId", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.ownerId == userId &&
+        boundedString(request.resource.data.studentId, 120) &&
+        boundedString(request.resource.data.title, 120) &&
+        request.resource.data.title.size() > 0 &&
+        boundedString(request.resource.data.description, 4000) &&
+        boundedString(request.resource.data.systemContext, 8000) &&
+        boundedString(request.resource.data.level, 120) &&
+        request.resource.data.color.matches("^#[0-9a-fA-F]{6}$") &&
+        request.resource.data.totalUnits is int &&
+        request.resource.data.totalUnits >= 0 &&
+        request.resource.data.totalUnits <= 100000 &&
+        request.resource.data.completedUnits is int &&
+        request.resource.data.completedUnits >= 0 &&
+        request.resource.data.completedUnits <= request.resource.data.totalUnits &&
+        request.resource.data.unitLabel in ["pages", "slides", "lessons"] &&
+        validAssessment(request.resource.data.assessment) &&
+        boundedString(request.resource.data.sourceFileName, 255) &&
+        boundedString(request.resource.data.activeSessionId, 120) &&
+        validTimestampOrString(request.resource.data.createdAt, 60) &&
+        validTimestampOrString(request.resource.data.updatedAt, 60);
+    }
+
+    function validAssessment(value) {
+      return value is map &&
+        value.keys().hasAll([
+          "status", "type", "id", "startedAt", "endedAt", "currentQuestion",
+          "interruptedReason", "lastResult", "history"
+        ]) &&
+        value.keys().hasOnly([
+          "status", "type", "id", "startedAt", "endedAt", "currentQuestion",
+          "interruptedReason", "lastResult", "history"
+        ]) &&
+        value.status in ["idle", "active", "completed", "interrupted"] &&
+        value.type in ["formative", "summative"] &&
+        boundedString(value.id, 120) &&
+        boundedString(value.startedAt, 40) &&
+        boundedString(value.endedAt, 40) &&
+        boundedString(value.currentQuestion, 200) &&
+        boundedString(value.interruptedReason, 120) &&
+        boundedString(value.lastResult, 40) &&
+        (boundedString(value.history, 160000) || value.history is list);
+    }
+
+    function validConcept(userId, workspaceId) {
+      return request.resource.data.keys().hasAll([
+          "ownerId", "workspaceId", "position", "name", "state", "evidenceLevel",
+          "evidenceCount", "reviewSchedule", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          "ownerId", "workspaceId", "position", "name", "state", "evidenceLevel",
+          "evidenceCount", "reviewSchedule", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.ownerId == userId &&
+        request.resource.data.workspaceId == workspaceId &&
+        request.resource.data.position is int &&
+        request.resource.data.position >= 0 &&
+        request.resource.data.position < 20 &&
+        boundedString(request.resource.data.name, 160) &&
+        boundedString(request.resource.data.state, 40) &&
+        request.resource.data.evidenceLevel is int &&
+        request.resource.data.evidenceLevel >= 0 &&
+        request.resource.data.evidenceLevel <= 4 &&
+        request.resource.data.evidenceCount is int &&
+        request.resource.data.evidenceCount >= 0 &&
+        request.resource.data.evidenceCount <= 1000 &&
+        (boundedString(request.resource.data.reviewSchedule, 1000) || request.resource.data.reviewSchedule is map) &&
+        validTimestampOrString(request.resource.data.createdAt, 60) &&
+        validTimestampOrString(request.resource.data.updatedAt, 60) &&
+        exists(/databases/$(database)/documents/users/$(userId)/workspaces/$(workspaceId));
+    }
+
+    function validNote(userId, workspaceId) {
+      return request.resource.data.keys().hasAll([
+          "ownerId", "workspaceId", "position", "title", "content", "authoritative",
+          "date", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          "ownerId", "workspaceId", "position", "title", "content", "authoritative",
+          "date", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.ownerId == userId &&
+        request.resource.data.workspaceId == workspaceId &&
+        request.resource.data.position is int &&
+        request.resource.data.position >= 0 &&
+        request.resource.data.position < 20 &&
+        boundedString(request.resource.data.title, 200) &&
+        boundedString(request.resource.data.content, 12000) &&
+        request.resource.data.authoritative is bool &&
+        boundedString(request.resource.data.date, 50) &&
+        validTimestampOrString(request.resource.data.createdAt, 60) &&
+        validTimestampOrString(request.resource.data.updatedAt, 60) &&
+        exists(/databases/$(database)/documents/users/$(userId)/workspaces/$(workspaceId));
+    }
+
+    function validSession(userId, workspaceId, sessionId) {
+      return request.resource.data.keys().hasAll([
+          "ownerId", "workspaceId", "name", "modelContext", "summary", "messageCount", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          "ownerId", "workspaceId", "name", "modelContext", "summary", "messageCount", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.ownerId == userId &&
+        request.resource.data.workspaceId == workspaceId &&
+        boundedString(request.resource.data.name, 120) &&
+        request.resource.data.modelContext is map &&
+        request.resource.data.modelContext.keys().hasOnly(["provider", "mode", "aiTask"]) &&
+        request.resource.data.modelContext.keys().hasAll(["provider", "mode", "aiTask"]) &&
+        boundedString(request.resource.data.modelContext.provider, 40) &&
+        boundedString(request.resource.data.modelContext.mode, 40) &&
+        boundedString(request.resource.data.modelContext.aiTask, 20) &&
+        boundedString(request.resource.data.summary, 4000) &&
+        request.resource.data.messageCount is int &&
+        request.resource.data.messageCount >= 0 &&
+        request.resource.data.messageCount <= 10000000 &&
+        validTimestampOrString(request.resource.data.createdAt, 60) &&
+        validTimestampOrString(request.resource.data.updatedAt, 60) &&
+        exists(/databases/$(database)/documents/users/$(userId)/workspaces/$(workspaceId));
+    }
+
+    function validMessage(userId, sessionId) {
+      return request.resource.data.keys().hasAll([
+          "ownerId", "sessionId", "role", "text", "provider", "attachmentContext", "position", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          "ownerId", "sessionId", "role", "text", "provider", "attachmentContext", "position", "createdAt", "updatedAt"
+        ]) &&
+        request.resource.data.ownerId == userId &&
+        request.resource.data.sessionId == sessionId &&
+        request.resource.data.role in ["user", "ai", "system"] &&
+        boundedString(request.resource.data.text, 12000) &&
+        boundedString(request.resource.data.provider, 120) &&
+        (boundedString(request.resource.data.attachmentContext, 36100) || request.resource.data.attachmentContext is list) &&
+        request.resource.data.position is int &&
+        request.resource.data.position >= 0 &&
+        request.resource.data.position <= 10000000 &&
+        validTimestampOrString(request.resource.data.createdAt, 60) &&
+        validTimestampOrString(request.resource.data.updatedAt, 60);
+    }
+
+    match /users/{userId} {
+      allow get, list: if signedInAs(userId);
+      allow create: if signedInAs(userId) && validUserProfile(userId);
+      allow update: if signedInAs(userId) &&
+        validUserProfile(userId) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+
+      match /profile/{profileId} {
+        allow get: if signedInAs(userId);
+        allow list: if signedInAs(userId) && resource.data.ownerId == userId;
+        allow create: if signedInAs(userId) && profileId == "main" && validLearningProfile(userId);
+        allow update: if signedInAs(userId) &&
+          profileId == "main" &&
+          validLearningProfile(userId) &&
+          request.resource.data.ownerId == resource.data.ownerId &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if signedInAs(userId) && resource.data.ownerId == userId;
+      }
+
+      match /settings/{settingsId} {
+        allow get: if signedInAs(userId);
+        allow list: if signedInAs(userId) && resource.data.ownerId == userId;
+        allow create: if signedInAs(userId) && settingsId == "main" && validSettings(userId);
+        allow update: if signedInAs(userId) &&
+          settingsId == "main" &&
+          validSettings(userId) &&
+          request.resource.data.ownerId == resource.data.ownerId &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if signedInAs(userId) && resource.data.ownerId == userId;
+      }
+
+      match /workspaces/{workspaceId} {
+        allow get: if signedInAs(userId);
+        allow list: if signedInAs(userId) && resource.data.ownerId == userId;
+        allow create: if signedInAs(userId) && validWorkspace(userId, workspaceId);
+        allow update: if signedInAs(userId) &&
+          validWorkspace(userId, workspaceId) &&
+          request.resource.data.ownerId == resource.data.ownerId &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if signedInAs(userId) && resource.data.ownerId == userId;
+
+        match /concepts/{conceptId} {
+          allow get: if signedInAs(userId);
+          allow list: if signedInAs(userId) &&
+            resource.data.ownerId == userId &&
+            resource.data.workspaceId == workspaceId;
+          allow create: if signedInAs(userId) && validConcept(userId, workspaceId);
+          allow update: if signedInAs(userId) &&
+            validConcept(userId, workspaceId) &&
+            request.resource.data.ownerId == resource.data.ownerId &&
+            request.resource.data.workspaceId == resource.data.workspaceId &&
+            request.resource.data.createdAt == resource.data.createdAt;
+          allow delete: if signedInAs(userId) &&
+            resource.data.ownerId == userId &&
+            resource.data.workspaceId == workspaceId;
+        }
+
+        match /notes/{noteId} {
+          allow get: if signedInAs(userId);
+          allow list: if signedInAs(userId) &&
+            resource.data.ownerId == userId &&
+            resource.data.workspaceId == workspaceId;
+          allow create: if signedInAs(userId) && validNote(userId, workspaceId);
+          allow update: if signedInAs(userId) &&
+            validNote(userId, workspaceId) &&
+            request.resource.data.ownerId == resource.data.ownerId &&
+            request.resource.data.workspaceId == resource.data.workspaceId &&
+            request.resource.data.createdAt == resource.data.createdAt;
+          allow delete: if signedInAs(userId) &&
+            resource.data.ownerId == userId &&
+            resource.data.workspaceId == workspaceId;
+        }
+
+        match /sessions/{sessionId} {
+          allow get: if signedInAs(userId);
+          allow list: if signedInAs(userId) &&
+            resource.data.ownerId == userId &&
+            resource.data.workspaceId == workspaceId;
+          allow create: if signedInAs(userId) && validSession(userId, workspaceId, sessionId);
+          allow update: if signedInAs(userId) &&
+            validSession(userId, workspaceId, sessionId) &&
+            request.resource.data.ownerId == resource.data.ownerId &&
+            request.resource.data.workspaceId == resource.data.workspaceId &&
+            request.resource.data.createdAt == resource.data.createdAt;
+          allow delete: if signedInAs(userId) && resource.data.ownerId == userId;
+
+          match /messages/{messageId} {
+            allow get: if signedInAs(userId);
+            allow list: if signedInAs(userId) &&
+              resource.data.ownerId == userId &&
+              resource.data.sessionId == sessionId;
+            allow create: if signedInAs(userId) &&
+              validMessage(userId, sessionId) &&
+              exists(/databases/$(database)/documents/users/$(userId)/workspaces/$(workspaceId)/sessions/$(sessionId));
+            allow update: if signedInAs(userId) &&
+              validMessage(userId, sessionId) &&
+              request.resource.data.ownerId == resource.data.ownerId &&
+              request.resource.data.sessionId == resource.data.sessionId &&
+              request.resource.data.role == resource.data.role &&
+              request.resource.data.position == resource.data.position &&
+              request.resource.data.createdAt == resource.data.createdAt;
+            allow delete: if signedInAs(userId) && resource.data.ownerId == userId;
+          }
+        }
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

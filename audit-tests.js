@@ -49,11 +49,23 @@ async function runBatch(app) {
     typeof appStorage.getItem === "function"
   `));
   await test("IndexedDB uses a dedicated test namespace", () =>
-    app.eval("MATERIAL_DB_NAME === 'auralearn-v32-course-materials-test'")
+    app.eval("MATERIAL_DB_NAME === 'auralearn-v34-course-materials-test'")
   );
   await test("Chat attachment state is initialized", () =>
     app.eval("typeof chatAttachments !== 'undefined'")
   );
+  await test("Course cards expose session and course actions", () => app.eval(`
+    (() => {
+      const menu = document.querySelector("[data-course-menu]");
+      if (!menu) return false;
+      menu.click();
+      const panel = document.querySelector("[data-course-menu-panel]");
+      return panel && !panel.hidden &&
+        typeof startNewSession === "function" &&
+        typeof deleteCourse === "function" &&
+        typeof shareCourse === "function";
+    })()
+  `));
   await test("Mobile sidebar closes from its close button and dashboard links", () => app.eval(`
     (() => {
       const sidebar = document.getElementById("sidebar");
@@ -154,7 +166,7 @@ async function runBatch(app) {
   await test("Stored XP cannot be negative", () => app.eval(`
     (() => { state.xp = -50; normalizeStoredState(); return state.xp >= 0; })()
   `));
-  await test("Seed learning profile matches engineering schema and caps learning_history at 5", () => app.eval(`
+  await test("Seed learning profile is subject-neutral and caps learning_history at 5", () => app.eval(`
     (() => {
       const seed = createSeedLearningProfile();
       let updated = seed;
@@ -163,7 +175,7 @@ async function runBatch(app) {
       }
       return (
         typeof seed.academic_background === "string" &&
-        seed.academic_background.includes("Computer Engineering") &&
+        !/Computer Engineering|engineer|coding|hardware|electronics/i.test(seed.academic_background) &&
         typeof seed.cognitive_style === "string" &&
         typeof seed.explanation_preferences === "string" &&
         updated.learning_history.length === 5 &&
@@ -188,10 +200,10 @@ async function runBatch(app) {
         const injected = payload?.systemInstruction?.parts?.[0]?.text || "";
         return (
           injected.includes("LEARNER PROFILE:") &&
-          injected.includes("Computer Engineering & Informatics") &&
-          injected.includes("explain in Arabic") &&
+          injected.includes("Learner interested in building") &&
+          injected.includes("Friendly and direct") &&
           injected.includes("History (") &&
-          verifyPrompt.includes("Strict Technical Auditor") &&
+          verifyPrompt.includes("Reasoning and Logic Reviewer") &&
           !verifyPrompt.includes("LEARNER PROFILE:") &&
           planPrompt.includes("Smart Weekly Planner") &&
           assessPrompt.includes("Assessment & Objective Evaluator") &&
@@ -241,6 +253,36 @@ async function runBatch(app) {
     `);
     return ok;
   });
+  await test("Session limit is checked before summarizing the active session", () => app.eval(`
+    (async () => {
+      const subject = getActiveSubject();
+      const original = {
+        sessions: subject.sessions,
+        messages: subject.messages,
+        lastSummarizedMessageCount: subject.lastSummarizedMessageCount,
+        studentProfile: activeStudent.learningProfile,
+        stateProfile: state.learningProfile,
+        alert: window.alert
+      };
+      subject.sessions = Array.from({ length: 20 }, (_, index) => ({ id: \`limit-\${index}\`, messages: [] }));
+      subject.messages = [{ role: "user", text: "Unsummarized test turn" }];
+      subject.lastSummarizedMessageCount = 0;
+      window.alert = () => {};
+      try {
+        await startNewSession();
+        return subject.messages.length === 1 &&
+          subject.lastSummarizedMessageCount === 0 &&
+          subject.sessions.length === 20;
+      } finally {
+        subject.sessions = original.sessions;
+        subject.messages = original.messages;
+        subject.lastSummarizedMessageCount = original.lastSummarizedMessageCount;
+        activeStudent.learningProfile = original.studentProfile;
+        state.learningProfile = original.stateProfile;
+        window.alert = original.alert;
+      }
+    })()
+  `));
   await test("Unexpected exception is contained", () => {
     try {
       app.eval("throw new Error('intentional isolation failure test')");

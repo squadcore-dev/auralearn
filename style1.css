@@ -12,6 +12,303 @@
   --sidebar-width: 258px;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.public-home {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+  padding: 0 clamp(1rem, 5vw, 4rem);
+}
+
+.public-topbar {
+  display: flex;
+  width: min(100%, 1180px);
+  min-height: 84px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 auto;
+  border-bottom: 1px solid rgba(139, 150, 181, 0.16);
+}
+
+.public-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  color: var(--text-main);
+  text-decoration: none;
+}
+
+.public-brand img {
+  border-radius: 12px;
+}
+
+.public-brand strong,
+.public-brand small {
+  display: block;
+}
+
+.public-brand strong {
+  font-size: 1.08rem;
+}
+
+.public-brand small {
+  margin-top: 0.12rem;
+  color: var(--text-muted);
+  font-size: 0.58rem;
+  letter-spacing: 0.09em;
+}
+
+.public-topbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.8rem;
+}
+
+.public-auth-status {
+  max-width: 24rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  text-align: end;
+}
+
+.public-auth-status[data-state="error"] {
+  color: #ff9aa5;
+}
+
+.public-sign-in,
+.public-retry {
+  min-height: 42px;
+  white-space: nowrap;
+}
+
+.public-hero {
+  display: grid;
+  width: min(100%, 1120px);
+  min-height: min(62vh, 590px);
+  grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr);
+  align-items: center;
+  gap: clamp(2rem, 6vw, 5rem);
+  margin: 0 auto;
+  padding: 3.5rem 0;
+}
+
+.public-hero-copy {
+  max-width: 620px;
+}
+
+.public-eyebrow {
+  margin-bottom: 1rem;
+  color: #a99aff;
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.16em;
+}
+
+.public-hero h1 {
+  font-size: clamp(2.4rem, 5.2vw, 4.65rem);
+  line-height: 1.05;
+  letter-spacing: -0.055em;
+}
+
+.public-hero-description {
+  max-width: 550px;
+  margin-top: 1.35rem;
+  color: var(--text-muted);
+  font-size: clamp(1rem, 1.5vw, 1.15rem);
+  line-height: 1.75;
+}
+
+.public-trust-note {
+  display: flex;
+  max-width: 500px;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin-top: 1.7rem;
+  color: #aeb8d1;
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
+.public-hero-art {
+  position: relative;
+  display: grid;
+  min-height: 360px;
+  place-items: center;
+  isolation: isolate;
+}
+
+.public-orbit {
+  position: absolute;
+  border: 1px solid rgba(162, 147, 255, 0.18);
+  border-radius: 50%;
+}
+
+.public-orbit-outer {
+  width: min(34vw, 330px);
+  aspect-ratio: 1;
+  box-shadow: 0 0 90px rgba(123, 97, 255, 0.12);
+}
+
+.public-orbit-inner {
+  width: min(25vw, 240px);
+  aspect-ratio: 1;
+  border-style: dashed;
+  border-color: rgba(73, 220, 255, 0.2);
+}
+
+.public-hero-logo {
+  display: grid;
+  width: 150px;
+  aspect-ratio: 1;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(198, 187, 255, 0.35);
+  border-radius: 34px;
+  background: #12173a;
+  box-shadow: 0 0 80px rgba(123, 97, 255, 0.3);
+  transform: rotate(-5deg);
+}
+
+.public-hero-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.public-floating-card {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 0.95rem;
+  border: 1px solid rgba(139, 150, 181, 0.2);
+  border-radius: 13px;
+  background: rgba(17, 26, 49, 0.92);
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.25);
+  font-size: 0.76rem;
+}
+
+.public-floating-card span {
+  color: #a99aff;
+  font-size: 1.1rem;
+}
+
+.public-card-top {
+  top: 16%;
+  inset-inline-end: 0;
+}
+
+.public-card-bottom {
+  bottom: 17%;
+  inset-inline-start: 0;
+}
+
+.public-feature-row {
+  display: grid;
+  width: min(100%, 1120px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin: auto auto 2.5rem;
+  padding: 1.3rem 0 2.5rem;
+  border-top: 1px solid rgba(139, 150, 181, 0.16);
+}
+
+.public-feature-row article {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+  padding: 0.8rem 0.4rem;
+}
+
+.public-feature-row article > span {
+  color: #a99aff;
+  font-size: 1.25rem;
+}
+
+.public-feature-row h2 {
+  font-size: 0.9rem;
+}
+
+.public-feature-row p {
+  margin-top: 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.google-account-chip {
+  display: flex;
+  max-width: 220px;
+  min-height: 40px;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.65rem 0.25rem 0.3rem;
+  border: 1px solid #263250;
+  border-radius: 22px;
+  background: rgba(17, 26, 49, 0.8);
+}
+
+.google-account-avatar,
+.google-account-photo {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  color: #eeeaff;
+  background: #302f69;
+  font-size: 0.8rem;
+  font-weight: 750;
+}
+
+.google-account-name {
+  overflow: hidden;
+  color: var(--text-main);
+  font-size: 0.76rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-account,
+.cloud-sync-status {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.auth-account {
+  overflow: hidden;
+  padding: 0.25rem 0.6rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-status[data-state="error"] {
+  color: #ff9aa5;
+}
+
+.context-sharing-options {
+  display: grid;
+  gap: 0.7rem;
+  margin: 1rem 0;
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.context-sharing-options legend {
+  padding: 0 0.35rem;
+  color: var(--text-main);
+  font-size: 0.82rem;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -824,6 +1121,43 @@ select:focus-visible {
   border: 1px solid #293557;
   color: #a99aff;
   background: transparent;
+}
+
+.course-actions {
+  position: relative;
+  flex: 0 0 30px;
+}
+
+.course-action-menu {
+  position: absolute;
+  z-index: 20;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 0.25rem);
+  width: 175px;
+  overflow: hidden;
+  border: 1px solid #293557;
+  border-radius: 8px;
+  background: #111a31;
+  box-shadow: 0 12px 32px rgba(3, 7, 20, 0.45);
+}
+
+.course-action-menu button {
+  display: block;
+  width: 100%;
+  padding: 0.58rem 0.65rem;
+  border: 0;
+  color: var(--text-main);
+  background: transparent;
+  text-align: start;
+  font-size: 0.72rem;
+}
+
+.course-action-menu button:hover {
+  background: rgba(139, 120, 255, 0.12);
+}
+
+.course-action-menu button.danger {
+  color: #ff9aa5;
 }
 
 .course-progress-manage:hover {
@@ -1921,5 +2255,103 @@ html[dir="rtl"] .quiz-card {
   .brand-logo::before,
   .brand-logo::after {
     animation: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .public-hero {
+    min-height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+    padding: 3.2rem 0 2rem;
+  }
+
+  .public-hero-art {
+    min-height: 290px;
+  }
+
+  .public-orbit-outer {
+    width: min(68vw, 290px);
+  }
+
+  .public-orbit-inner {
+    width: min(50vw, 210px);
+  }
+}
+
+@media (max-width: 640px) {
+  .public-home {
+    padding-inline: 1rem;
+  }
+
+  .public-topbar {
+    min-height: 72px;
+    gap: 0.5rem;
+  }
+
+  .public-brand {
+    gap: 0.45rem;
+  }
+
+  .public-brand img {
+    width: 38px;
+    height: 38px;
+  }
+
+  .public-topbar-actions {
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .public-auth-status {
+    order: 3;
+    flex-basis: 100%;
+    max-width: 100%;
+    text-align: end;
+    font-size: 0.66rem;
+  }
+
+  .public-sign-in,
+  .public-retry {
+    min-height: 40px;
+    padding-inline: 0.65rem;
+    font-size: 0.72rem;
+  }
+
+  .public-hero {
+    padding-top: 2.6rem;
+  }
+
+  .public-hero h1 {
+    font-size: clamp(2.2rem, 11vw, 3.5rem);
+  }
+
+  .public-hero-art {
+    min-height: 250px;
+  }
+
+  .public-hero-logo {
+    width: 122px;
+    border-radius: 28px;
+  }
+
+  .public-floating-card {
+    padding: 0.6rem 0.7rem;
+    font-size: 0.68rem;
+  }
+
+  .public-feature-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    margin-bottom: 1.2rem;
+    padding-bottom: 1rem;
+  }
+
+  .public-feature-row article {
+    padding: 0.65rem 0.2rem;
+  }
+
+  .google-account-chip {
+    justify-self: end;
   }
 }

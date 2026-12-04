@@ -354,7 +354,7 @@ function buildLearningSnapshot({
     ...conceptLines,
     `Recent Learning History (${history.length}/5):`,
     ...(history.length ? history.map((item, idx) => `  ${idx + 1}. ${item}`) : ["  None recorded yet."]),
-    "Honest State Notice: Progress, XP, and schedules are stored only in this browser's local storage; no external database sync, calendar events, or push notifications are active."
+    "Honest State Notice: Progress and schedules are stored in local browser storage with optional Firestore cloud sync when signed in; push notifications are not guaranteed."
   ].join("\n");
 }
 

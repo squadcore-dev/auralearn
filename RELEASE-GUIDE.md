@@ -40,7 +40,41 @@ For an EXE/MSI release, create and review a Windows desktop wrapper or signed MS
 
 This is an iOS PWA, not an App Store application. A native iOS release requires macOS with Xcode, an Apple Developer account, signing/provisioning, and App Store review.
 
-## Shared account and progress limitation
+## Firebase accounts and private cloud data
 
-AuraLearn currently has no authentication service or shared backend. Student profiles, conversations, XP, mastery, assessments, settings, and course data are stored locally in the browser (with course files in IndexedDB). Installing on another platform or device does not synchronize those records. Do not promise cross-device accounts or data sync until a secure backend and migration plan are implemented.
+The app uses Firebase Authentication (Google provider) and Cloud Firestore. Each account's profile, settings, workspaces, sessions, messages, concepts, and notes are stored below `users/{uid}`. Files attached to chat remain in browser IndexedDB and are not synced.
+
+### Firebase project setup
+
+1. Create a Firebase project and register a Web app. Copy its web-app configuration into `firebase-config.js`. These web configuration values are public identifiers, not service-account credentials; never put service-account keys or other secrets in frontend files.
+2. In **Authentication → Sign-in method**, enable Google. Add `localhost`, `127.0.0.1`, and the exact production hostname under **Authorized domains**. Do not include URL schemes or paths.
+3. Create a Cloud Firestore database in production mode. Deploy this repository's `firestore.rules` and `firestore.indexes.json` with the Firebase CLI or Firebase Console. Do not replace the default-deny catch-all rule with public access.
+4. Restrict the Firebase Web API key to the production website referrers (and local development origins if needed). API-key restrictions are defense in depth; Firestore rules and Authentication enforce data access.
+5. Serve the app over HTTPS (or localhost during development). The Firebase modules are ES modules and must be served from a web server, not opened as a `file://` page.
+
+To deploy the Firestore definitions from this repository, install Firebase CLI, sign in with an account that has access to the project, then run:
+
+```sh
+npm install --global firebase-tools
+firebase login
+firebase deploy --only firestore:indexes --project auralearn-49bd1
+```
+
+The service worker adds `Cross-Origin-Opener-Policy: same-origin-allow-popups` to controlled page navigations for Google popup sign-in. On a first visit it reloads once after taking control; hosts that support response-header configuration should set the same header directly as well.
+
+### Firebase code layout
+
+- `firebase-config.js` holds the Firebase Web App configuration and is loaded by `index.html`.
+- `firebase.js` initializes the Firebase app, Auth, and Firestore once; Auth uses Firebase's default browser persistence.
+- `auth/auth-service.js` handles Google sign-in and auth-state changes; `auth/data-service.js` contains per-UID Firestore operations.
+- `auth/auth-bootstrap.js` keeps the private app gated until sign-in and data loading succeed.
+- `index.html` shows the public landing page before sign-in; the private app script stays unloaded until authentication and account-data loading succeed. The signed-in app header then shows the Google profile.
+- `firestore.rules` and `firestore.indexes.json` define backend authorization and query indexes.
+
+### Account isolation checks before launch
+
+1. Sign in with Google account A, create a workspace, a session, a note, and a concept, then reload and verify they persist.
+2. Sign out and sign in with account B in a separate browser profile. Confirm account A's data is not shown and that B's new data remains separate after switching accounts.
+3. In the Firebase Rules Playground or Emulator, verify that B cannot read or write any path under `users/{uid-of-A}`, including nested sessions and messages. Verify that writes with a mismatched `ownerId` or modified `createdAt` are denied.
+4. Test Google sign-in and sign-out on the deployed HTTPS origin and confirm the authorized-domain configuration. Do not claim production readiness until these checks pass against the actual Firebase project.
 

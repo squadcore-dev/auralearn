@@ -4,20 +4,25 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1020" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="AuraLearn" />
   <meta name="application-name" content="AuraLearn" />
+  <meta http-equiv="Cross-Origin-Opener-Policy" content="same-origin-allow-popups" />
   <title>AuraLearn v3.4 — Adaptive AI Tutor</title>
   <link rel="manifest" href="./manifest1.json" />
   <script>
     window.auralearnInstallPrompt = null;
     window.addEventListener("beforeinstallprompt", (event) => {
-      event.preventDefault();
       window.auralearnInstallPrompt = event;
     });
     const isAuditTest = new URLSearchParams(window.location.search).get("auratest") === "1";
     if ("serviceWorker" in navigator && !isAuditTest) {
+      if (!navigator.serviceWorker.controller) {
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          window.location.reload();
+        }, { once: true });
+      }
       navigator.serviceWorker.register("./sw1.js").catch((error) => {
         console.error("AuraLearn service worker registration failed:", error);
       });
@@ -26,9 +31,48 @@
   <link rel="icon" type="image/png" sizes="500x500" href="./auralearn-app-icon-500.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./auralearn-app-icon-180.png" />
   <link rel="stylesheet" href="./style1.css" />
+  <script src="./firebase-config.js"></script>
 </head>
 <body>
-  <div class="app-layout">
+  <main class="public-home" id="authGate">
+    <header class="public-topbar">
+      <a class="public-brand" href="./" aria-label="AuraLearn home">
+        <img src="./auralearn-app-icon-180.png" alt="" width="44" height="44" />
+        <span><strong>AuraLearn</strong><small>ADAPTIVE AI TUTOR</small></span>
+      </a>
+      <div class="public-topbar-actions">
+        <p id="authStatus" class="public-auth-status" role="status" aria-live="polite" hidden>Checking secure sign-in…</p>
+        <button class="btn-primary public-sign-in" id="googleSignInBtn" type="button" hidden>Sign in with Google</button>
+        <button class="btn-secondary public-retry" id="authRetryBtn" type="button" hidden>Try again</button>
+      </div>
+    </header>
+    <section class="public-hero" aria-labelledby="publicHeroTitle">
+      <div class="public-hero-copy">
+        <p class="public-eyebrow">YOUR LEARNING, YOUR PACE</p>
+        <h1 id="publicHeroTitle">Understand more.<br />Learn with confidence.</h1>
+        <p class="public-hero-description">A personal learning space that helps you study any subject, keep track of your progress, and continue where you left off.</p>
+        <div class="public-trust-note">
+          <span aria-hidden="true">🔒</span>
+          <span>Sign in to open your private learning space. Your account data is only loaded after authentication.</span>
+        </div>
+      </div>
+      <div class="public-hero-art" aria-hidden="true">
+        <div class="public-orbit public-orbit-outer"></div>
+        <div class="public-orbit public-orbit-inner"></div>
+        <div class="public-hero-logo">
+          <img src="./auralearn-app-icon-500.png" alt="" />
+        </div>
+        <div class="public-floating-card public-card-top"><span>✦</span><strong>Learn at your pace</strong></div>
+        <div class="public-floating-card public-card-bottom"><span>◎</span><strong>Progress that stays yours</strong></div>
+      </div>
+    </section>
+    <section class="public-feature-row" aria-label="AuraLearn features">
+      <article><span aria-hidden="true">◉</span><div><h2>Personal tutoring</h2><p>Get explanations that adapt to your goals and level.</p></div></article>
+      <article><span aria-hidden="true">▥</span><div><h2>Learning continuity</h2><p>Keep courses, notes, and conversations together.</p></div></article>
+      <article><span aria-hidden="true">◎</span><div><h2>Private by account</h2><p>Your learning space is available only after sign-in.</p></div></article>
+    </section>
+  </main>
+  <div class="app-layout" hidden>
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
@@ -62,6 +106,8 @@
       </div>
 
       <div class="sidebar-footer">
+        <div class="auth-account" id="authAccountLabel"></div>
+        <button class="side-nav-link" id="authSignOutBtn" type="button">Sign out</button>
         <button class="side-nav-link" id="openApiSettingsBtn" data-i18n="settings"><span>⚙</span>Settings</button>
         <button class="side-nav-link" id="snapshotBtn" data-i18n="snapshot"><span>ⓘ</span>Learning Snapshot</button>
         <button class="btn-outline full-width" id="installAppBtn" type="button">
@@ -98,6 +144,15 @@
         </div>
 
         <div class="topbar-right">
+        <div class="google-account-chip" id="authAccountChip" hidden>
+          <span class="google-account-avatar" id="authAccountInitial" aria-hidden="true">A</span>
+          <img class="google-account-photo" id="authAccountPhoto" alt="" hidden />
+          <span class="google-account-name" id="authAccountName"></span>
+        </div>
+        <div class="cloud-sync-status-wrap">
+          <p class="cloud-sync-status" id="cloudSyncStatus" role="status" aria-live="polite"></p>
+          <button class="text-button" id="cloudSyncRetryBtn" type="button" hidden>Retry save</button>
+        </div>
           <div class="control-group">
             <label for="learningModeSelect" data-i18n="modeLabel">Mode:</label>
             <select id="learningModeSelect">
@@ -229,7 +284,7 @@
               <small>iOS PWA; no App Store app is available.</small>
             </article>
           </div>
-          <p class="install-data-note">AuraLearn currently saves progress in this browser on this device. Cross-device accounts and synchronized progress require a backend and are not available yet.</p>
+          <p class="install-data-note">Signed-in AuraLearn accounts sync learning progress through Firebase. Attached files and AI provider keys remain on this device.</p>
         </section>
       </section>
 
@@ -371,6 +426,12 @@
     <div class="modal-card">
       <h3 data-i18n="updateCourseProgress">Update course progress</h3>
       <p class="muted-text" id="progressCourseName"></p>
+      <label for="progressCourseNameInput" data-i18n="courseName">Course and lesson name</label>
+      <input type="text" id="progressCourseNameInput" />
+      <label for="progressCourseLevelInput" data-i18n="studentLevel">Student level</label>
+      <input type="text" id="progressCourseLevelInput" />
+      <label for="progressCourseGoalInput" data-i18n="learningGoal">Learning goal</label>
+      <input type="text" id="progressCourseGoalInput" />
       <label for="progressCompletedUnits" data-i18n="unitsCompletedLabel">Pages/slides completed</label>
       <input id="progressCompletedUnits" type="number" min="0" step="1" />
       <label for="progressTotalUnits" data-i18n="totalUnits">Total pages/slides/lessons</label>
@@ -401,11 +462,11 @@
       <label for="studentGradeInput" data-i18n="studentGrade">Grade / learning level</label>
       <input id="studentGradeInput" type="text" />
       <label for="studentAcademicBgInput" data-i18n="academicBackground">Academic background</label>
-      <textarea id="studentAcademicBgInput" rows="2" placeholder="e.g., Computer Engineering & Informatics student with hands-on electronics and web dev experience"></textarea>
+      <textarea id="studentAcademicBgInput" rows="2" placeholder="e.g., A secondary-school learner studying biology and mathematics"></textarea>
       <label for="studentCognitiveStyleInput" data-i18n="cognitiveStyle">Cognitive &amp; learning style</label>
-      <textarea id="studentCognitiveStyleInput" rows="2" placeholder="e.g., Practical, systems-oriented thinker who learns through engineering analogies and hands-on examples"></textarea>
+      <textarea id="studentCognitiveStyleInput" rows="2" placeholder="e.g., Learns through examples and short, step-by-step explanations"></textarea>
       <label for="studentExplanationPrefsInput" data-i18n="explanationPreferences">Explanation preferences</label>
-      <textarea id="studentExplanationPrefsInput" rows="2" placeholder="e.g., Direct and concise, numbered steps, Arabic explanations with English/French technical terms"></textarea>
+      <textarea id="studentExplanationPrefsInput" rows="2" placeholder="e.g., Friendly and concise explanations in my preferred language"></textarea>
       <label for="studentLearningHistoryInput" data-i18n="learningHistory">Recent learning history (latest 5 entries, one per line)</label>
       <textarea id="studentLearningHistoryInput" rows="3" placeholder="One recent topic, mastered concept, or struggle per line (max 5 kept)"></textarea>
       <details class="onboarding-details">
@@ -432,7 +493,7 @@
       </details>
       <p class="field-error" id="studentFormError" aria-live="polite"></p>
       <div class="modal-actions">
-        <button class="btn-outline" id="loadSeedProfileBtn" type="button" data-i18n="loadSeedProfile">Load Engineering Seed</button>
+        <button class="btn-outline" id="loadSeedProfileBtn" type="button" data-i18n="loadSeedProfile">Load example profile</button>
         <button class="btn-secondary" id="closeStudentModalBtn" data-i18n="cancel">Cancel</button>
         <button class="btn-secondary" id="addStudentBtn" data-i18n="addStudent">Add student</button>
         <button class="btn-primary" id="saveStudentBtn" data-i18n="saveAndSwitch">Save and switch</button>
@@ -467,6 +528,17 @@
           <input type="password" id="key-meta" placeholder="gsk_... or sk-or-..." />
         </div>
       </div>
+      <fieldset class="context-sharing-options">
+        <legend>What AuraLearn may send to the selected AI provider</legend>
+        <label class="checkbox-label">
+          <input type="checkbox" id="shareLearnerProfileCheck" checked />
+          <span>Share my learning profile and optional schedule context</span>
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="shareWorkspaceContextCheck" checked />
+          <span>Share this course’s notes and attached text</span>
+        </label>
+      </fieldset>
       <div class="modal-actions">
         <button class="btn-secondary" id="closeApiModalBtn" data-i18n="close">Close</button>
         <button class="btn-primary" id="saveApiKeysBtn" data-i18n="saveSettings">Save settings</button>
@@ -489,6 +561,6 @@
   <script src="./auralearn-v34-engine.js"></script>
   <script src="./learning-profile1.js"></script>
   <script src="./ui-translations1.js"></script>
-  <script src="./app1.js"></script>
+  <script src="./auth/auth-bootstrap.js"></script>
 </body>
 </html>

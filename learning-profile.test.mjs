@@ -5,9 +5,10 @@ const require = createRequire(import.meta.url);
 const {
   MAX_LEARNING_HISTORY_ENTRIES,
   TASK_MODES,
-  DEFAULT_ENGINEERING_SEED_PROFILE,
+  DEFAULT_GENERAL_SEED_PROFILE,
   createEmptyLearningProfile,
   createSeedLearningProfile,
+  isLegacyEngineeringSeedProfile,
   normalizeLearningProfile,
   isNearDuplicateHistoryEntry,
   appendLearningHistoryEntry,
@@ -45,14 +46,14 @@ assert.deepEqual(OBJECTIVE_STATUSES, ["ACHIEVED", "PARTIALLY ACHIEVED", "NOT ACH
 assert.deepEqual(SPACED_INTERVALS_DAYS, [1, 3, 7, 14, 30]);
 
 const seed = createSeedLearningProfile();
-assert.ok(seed.academic_background.includes("Computer Engineering & Informatics"));
-assert.ok(seed.cognitive_style.includes("systems-oriented"));
-assert.ok(seed.explanation_preferences.includes("Arabic"));
-assert.equal(seed.learning_history.length, DEFAULT_ENGINEERING_SEED_PROFILE.learning_history.length);
+assert.ok(!/Computer Engineering|engineer|coding|hardware|electronics/i.test(seed.academic_background));
+assert.ok(seed.cognitive_style.includes("examples"));
+assert.ok(seed.explanation_preferences.includes("plain language"));
+assert.equal(seed.learning_history.length, DEFAULT_GENERAL_SEED_PROFILE.learning_history.length);
 
 // Mutating seed clone must not mutate frozen constant
 seed.learning_history.push("Extra temporary topic");
-assert.equal(DEFAULT_ENGINEERING_SEED_PROFILE.learning_history.length, 3);
+assert.equal(DEFAULT_GENERAL_SEED_PROFILE.learning_history.length, 3);
 
 // Rolling 5-entry cap + near-duplicate deduplication
 assert.ok(
@@ -78,7 +79,18 @@ assert.deepEqual(profile.learning_history, [
 
 // Normalization preserves explicit empty fields unless fallbackToSeed is set
 const normalizedFallback = normalizeLearningProfile(null, { fallbackToSeed: true });
-assert.equal(normalizedFallback.academic_background, DEFAULT_ENGINEERING_SEED_PROFILE.academic_background);
+assert.equal(normalizedFallback.academic_background, DEFAULT_GENERAL_SEED_PROFILE.academic_background);
+
+const legacyProfileCandidate = {
+  academic_background: "Computer Engineering & Informatics student",
+  cognitive_style: "Practical, systems-oriented thinker",
+  explanation_preferences: "Arabic explanations with English/French technical terms",
+  learning_history: ["Needs reinforcement on pointer arithmetic"]
+};
+assert.equal(isLegacyEngineeringSeedProfile(legacyProfileCandidate), true);
+const migratedProfile = normalizeLearningProfile(legacyProfileCandidate);
+assert.equal(isLegacyEngineeringSeedProfile(migratedProfile), false);
+assert.equal(migratedProfile.academic_background, DEFAULT_GENERAL_SEED_PROFILE.academic_background);
 
 const normalizedExplicit = normalizeLearningProfile({
   academic_background: "  High school physics  ",
@@ -265,7 +277,7 @@ const tutorConfig = buildTaskConfig({
 });
 assert.equal(tutorConfig.taskType, "tutor");
 assert.ok(tutorConfig.systemInstruction.includes("LEARNER PROFILE:"));
-assert.ok(tutorConfig.systemInstruction.includes("Computer Engineering & Informatics"));
+assert.ok(/learner/i.test(tutorConfig.systemInstruction));
 assert.ok(tutorConfig.systemInstruction.includes("History (5/5):"));
 assert.ok(tutorConfig.systemInstruction.includes("UsableStudy=65h/wk"));
 assert.ok(tutorConfig.systemInstruction.includes("<AURA_PROGRESS>"));
@@ -277,7 +289,7 @@ const verifyConfig = buildTaskConfig({
   targetLanguage: "English"
 });
 assert.equal(verifyConfig.taskType, "verify");
-assert.ok(verifyConfig.systemInstruction.includes("Strict Technical Auditor"));
+assert.ok(verifyConfig.systemInstruction.includes("Reasoning and Logic Reviewer"));
 assert.ok(!verifyConfig.systemInstruction.includes("LEARNER PROFILE:"));
 assert.ok(!verifyConfig.systemInstruction.includes("Computer Engineering & Informatics"));
 assert.ok(verifyConfig.systemInstruction.length < 520);
