@@ -244,6 +244,7 @@ state.onboarding = safeNormalizeOnboarding(activeStudent.onboarding);
 activeStudent.onboarding = state.onboarding;
 state.weeklyPlan = activeStudent.weeklyPlan || null;
 state.subjects = Array.isArray(activeStudent.subjects) ? activeStudent.subjects : [];
+activeStudent.subjects = state.subjects;
 state.activeSubjectId = activeStudent.activeSubjectId || (state.subjects[0] && state.subjects[0].id) || null;
 state.xp = Number(activeStudent.xp) || 0;
 state.xpLog = Array.isArray(activeStudent.xpLog) ? activeStudent.xpLog : [];
@@ -265,6 +266,7 @@ function saveState() {
   activeStudent = state.students.find((student) => student.id === state.activeStudentId) || activeStudent;
   state.learningProfile = safeNormalizeProfile(state.learningProfile);
   state.onboarding = safeNormalizeOnboarding(state.onboarding);
+  activeStudent.subjects = state.subjects;
   Object.assign(activeStudent, {
     name: state.studentName,
     grade: state.studentGrade,
@@ -692,12 +694,12 @@ function renderChat() {
         <div class="progress-suggestion">
           <strong>${tr("progressProposal")}: ${escapeHtml(m.progressProposal.concept)}</strong>
           <span>${escapeHtml(m.progressProposal.state)} · L${m.progressProposal.evidenceLevel}</span>
-          <small>${tr("independentEvidenceCount", { count: m.progressProposal.independentEvidenceCount })}</small>
+          <small>${tr("independentEvidenceCount", { count: m.progressProposal.independentEvidenceCount ?? 0 })}</small>
           <small>${escapeHtml(m.progressProposal.evidence)}</small>
           <small>${escapeHtml(m.progressProposal.reason)}</small>
           ${m.progressApplied
             ? `<small>${tr("automaticProgressUpdate", {
-                xp: m.progressProposal.xpDelta,
+                xp: m.progressProposal.xpDelta ?? 0,
                 units: m.progressProposal.completedUnits == null ? tr("notTracked") : m.progressProposal.completedUnits,
                 level: tr(`aiLevel_${m.progressProposal.adaptiveLevel}`)
               })}</small>`
@@ -1106,30 +1108,36 @@ For an actual adaptive response, select an external provider and add its API key
       !(idx === history.length - 1 && m.role === "assistant")
     );
 
-    const formattedTurns = normalizedHistory.map((message, index) => {
+    const stepList = [];
+    normalizedHistory.forEach((message, index) => {
       const isLast = index === normalizedHistory.length - 1;
-      const parts = [{ type: "text", text: message.content }];
+      const actor = message.role === "assistant" ? "model" : "user";
+
+      if (message.content) {
+        stepList.push({
+          type: "text",
+          role: actor,
+          text: message.content
+        });
+      }
+
       if (isLast && message.role === "user" && mediaAttachments.length) {
         mediaAttachments.forEach((attachment) => {
-          parts.push({
+          stepList.push({
             type: attachment.mimeType.startsWith("audio/") ? "audio" : "video",
+            role: "user",
             data: attachment.base64,
             mime_type: attachment.mimeType
           });
         });
       }
-      return {
-        role: message.role === "assistant" ? "model" : "user",
-        content: parts
-      };
     });
 
     const interactionPayload = {
       model: "gemini-3.5-flash-lite",
       system_instruction: sysPrompt,
-      input: formattedTurns.length === 1 && !mediaAttachments.length
-        ? formattedTurns[0].content[0].text
-        : formattedTurns,
+      input_format: "step_list",
+      input: stepList,
       store: false
     };
 
@@ -1928,6 +1936,7 @@ if (saveStudentBtn) {
       ? selected.adaptiveLevel
       : "beginner";
     state.subjects = Array.isArray(selected.subjects) ? selected.subjects : [];
+    activeStudent.subjects = state.subjects;
     state.activeSubjectId = selected.activeSubjectId || (state.subjects[0] && state.subjects[0].id) || null;
     state.xp = Number(selected.xp) || 0;
     state.xpLog = Array.isArray(selected.xpLog) ? selected.xpLog : [];
@@ -1980,6 +1989,7 @@ if (addStudentBtn) {
     state.weeklyPlan = null;
     state.adaptiveLevel = student.adaptiveLevel;
     state.subjects = [];
+    activeStudent.subjects = state.subjects;
     state.activeSubjectId = null;
     state.xp = 0;
     state.xpLog = [];

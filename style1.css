@@ -9,6 +9,7 @@
   --text-muted: #8b96b5;
   --danger: #ef4444;
   --success: #39d6b1;
+  --sidebar-width: 258px;
 }
 
 * {
@@ -18,23 +19,29 @@
   font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
 }
 
+html,
+body {
+  min-height: 100vh;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 body {
   background:
     radial-gradient(ellipse at 86% 0%, rgba(54, 74, 145, 0.13), transparent 34rem),
     var(--bg-main);
   color: var(--text-main);
-  min-height: 100vh;
 }
 
 .app-layout {
   display: flex;
   min-height: 100vh;
-  direction: ltr;
+  width: 100%;
 }
 
 .sidebar {
-  width: 258px;
-  flex: 0 0 258px;
+  width: var(--sidebar-width);
+  flex: 0 0 var(--sidebar-width);
   position: fixed;
   inset-block: 0;
   inset-inline-start: 0;
@@ -48,7 +55,7 @@ body {
   flex-direction: column;
   padding: 1.35rem 1rem 1rem;
   gap: 1.25rem;
-  text-align: left;
+  text-align: start;
 }
 
 .brand {
@@ -159,7 +166,7 @@ body {
   border-radius: 9px;
   color: #9ba6c3;
   background: transparent;
-  text-align: left;
+  text-align: start;
   font-size: 0.88rem;
   transition: background 150ms ease, color 150ms ease;
 }
@@ -169,6 +176,7 @@ body {
   color: #9ba6c3;
   font-size: 1.08rem;
   text-align: center;
+  flex: 0 0 18px;
 }
 
 .side-nav-link:hover,
@@ -192,7 +200,7 @@ body {
   border-top: 1px solid #202b49;
   color: var(--text-main);
   background: transparent;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -243,15 +251,18 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  width: 100%;
   min-height: 100vh;
-  margin-inline-start: 258px;
+  margin-inline-start: var(--sidebar-width);
   background: transparent;
+  position: relative;
+  z-index: 1;
 }
 
 .topbar {
   min-height: 68px;
   padding: 0.7rem 1.6rem;
-  background: rgba(11, 16, 32, 0.8);
+  background: rgba(11, 16, 32, 0.92);
   border-bottom: 1px solid #1d2845;
   display: flex;
   flex-wrap: wrap;
@@ -264,6 +275,7 @@ body {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  min-width: 0;
 }
 
 .topbar-left h2 {
@@ -274,6 +286,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
+  align-items: center;
 }
 
 .control-group {
@@ -741,7 +754,7 @@ select:focus-visible {
   border-radius: 8px;
   color: var(--text-main);
   background: transparent;
-  text-align: left;
+  text-align: start;
 }
 
 .course-row:hover,
@@ -976,8 +989,8 @@ select:focus-visible {
 
 .chat-box {
   flex: 1;
-  min-height: 320px;
-  max-height: 54vh;
+  min-height: 300px;
+  max-height: 55vh;
   overflow-y: auto;
   background: rgba(13, 20, 39, 0.84);
   border: 1px solid var(--border);
@@ -1376,28 +1389,18 @@ select:focus-visible {
   display: none;
 }
 
-html[dir="rtl"] .sidebar {
-  direction: rtl;
-  text-align: right;
-}
-
+html[dir="rtl"] .sidebar,
 html[dir="rtl"] .side-nav-link,
 html[dir="rtl"] .sidebar-profile,
-html[dir="rtl"] .course-row {
-  text-align: right;
-}
-
+html[dir="rtl"] .course-row,
 html[dir="rtl"] .dashboard,
 html[dir="rtl"] .topbar,
-html[dir="rtl"] .topbar-right {
-  direction: rtl;
-}
-
+html[dir="rtl"] .topbar-right,
 html[dir="rtl"] .workspace,
 html[dir="rtl"] .chat-box,
 html[dir="rtl"] .note-editor,
 html[dir="rtl"] .quiz-card {
-  direction: rtl;
+  text-align: start;
 }
 
 .mobile-header-row,
@@ -1406,13 +1409,8 @@ html[dir="rtl"] .quiz-card {
 }
 
 @media (max-width: 1050px) {
-  .sidebar {
-    width: 230px;
-    flex-basis: 230px;
-  }
-
-  .main-content {
-    margin-inline-start: 230px;
+  :root {
+    --sidebar-width: 230px;
   }
 
   .stats-grid {
@@ -1421,12 +1419,6 @@ html[dir="rtl"] .quiz-card {
 }
 
 @media (max-width: 860px) {
-  html,
-  body {
-    max-width: 100%;
-    overflow-x: hidden;
-  }
-
   .sidebar {
     position: fixed;
     inset-block: 0;
@@ -1475,7 +1467,7 @@ html[dir="rtl"] .quiz-card {
   .topbar {
     position: sticky;
     top: 0;
-    z-index: 40;
+    z-index: 30;
     min-height: 58px;
     padding-inline: 1rem;
     padding-top: calc(0.9rem + env(safe-area-inset-top, 0px));
@@ -1521,8 +1513,8 @@ html[dir="rtl"] .quiz-card {
   }
 
   .chat-box {
-    min-height: 280px;
-    max-height: 48vh;
+    min-height: 260px;
+    max-height: none;
   }
 
   .msg {
@@ -1609,7 +1601,6 @@ html[dir="rtl"] .quiz-card {
     align-items: center;
     gap: 0.55rem;
     min-height: 48px;
-    direction: ltr;
   }
 
   .mobile-header-row .mobile-only {
@@ -1694,8 +1685,7 @@ html[dir="rtl"] .quiz-card {
 
   .mobile-course-header {
     margin-top: 0.65rem;
-    direction: rtl;
-    text-align: right;
+    text-align: start;
   }
 
   .topbar-right {
