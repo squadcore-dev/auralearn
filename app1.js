@@ -1328,7 +1328,15 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
       ...(attachments.context.length ? { attachmentContext: attachments.context } : {})
     });
 
-    const reply = await callAI(text, attachments.items);
+    // A greeting by itself is not a learning request. Reply briefly and wait
+    // for the learner to choose a topic instead of letting the tutor infer one
+    // from the saved profile, course, or learning history.
+    const greetingOnly = attachments.items.length === 0 &&
+      /^(?:h+i+|h+y+|hello+|hey+|good\s+(?:morning|afternoon|evening)|مرحبا|مرحباً|أهلا|أهلًا|اهلا|السلام\s+عليكم)[.!؟?,\s]*$/i.test(text);
+    const greetingReply = state.language === "ar"
+      ? "أهلاً! شو بتحب تتعلّم أو تسأل عنه اليوم؟"
+      : "Hi! What would you like to learn or ask about today?";
+    const reply = greetingOnly ? greetingReply : await callAI(text, attachments.items);
     const parsedReply = extractProgressProposal(reply);
     const providerSelectEl = document.getElementById("aiProviderSelect");
     const providerLabel = providerSelectEl?.options[providerSelectEl.selectedIndex]?.text || state.provider;
