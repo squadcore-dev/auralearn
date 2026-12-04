@@ -1127,12 +1127,12 @@ For an actual adaptive response, select an external provider and add its API key
       };
     });
 
+    const isSinglePlainText = formattedTurns.length === 1 && !mediaAttachments.length;
     const interactionPayload = {
       model: "gemini-3.5-flash-lite",
       system_instruction: sysPrompt,
-      input: formattedTurns.length === 1 && !mediaAttachments.length
-        ? formattedTurns[0].content[0].text
-        : formattedTurns,
+      ...(isSinglePlainText ? {} : { input_format: "step_list" }),
+      input: isSinglePlainText ? formattedTurns[0].content[0].text : formattedTurns,
       store: false
     };
 
