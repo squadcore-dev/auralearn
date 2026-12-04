@@ -1109,7 +1109,9 @@ For an actual adaptive response, select an external provider and add its API key
       !(idx === history.length - 1 && m.role === "assistant")
     );
 
-    const formattedTurns = normalizedHistory.map((message, index) => {
+    // The steps-based Interactions API expects Step objects, not legacy
+    // Turn objects. Use user_input/model_output step types for stateless history.
+    const formattedSteps = normalizedHistory.map((message, index) => {
       const isLast = index === normalizedHistory.length - 1;
       const parts = [{ type: "text", text: message.content }];
       if (isLast && message.role === "user" && mediaAttachments.length) {
@@ -1122,16 +1124,16 @@ For an actual adaptive response, select an external provider and add its API key
         });
       }
       return {
-        role: message.role === "assistant" ? "model" : "user",
+        type: message.role === "assistant" ? "model_output" : "user_input",
         content: parts
       };
     });
 
-    const isSinglePlainText = formattedTurns.length === 1 && !mediaAttachments.length;
+    const isSinglePlainText = formattedSteps.length === 1 && !mediaAttachments.length;
     const interactionPayload = {
       model: "gemini-3.5-flash-lite",
       system_instruction: sysPrompt,
-      input: isSinglePlainText ? formattedTurns[0].content[0].text : formattedTurns,
+      input: isSinglePlainText ? formattedSteps[0].content[0].text : formattedSteps,
       store: false
     };
 
