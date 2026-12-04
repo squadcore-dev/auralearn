@@ -414,6 +414,7 @@ document.getElementById("languageSelect")?.addEventListener("change", (e) => {
   state.language = e.target.value;
   saveState();
   applyLangDirection(state.language);
+  closeSidebar();
   renderAll();
 });
 
@@ -1108,36 +1109,30 @@ For an actual adaptive response, select an external provider and add its API key
       !(idx === history.length - 1 && m.role === "assistant")
     );
 
-    const stepList = [];
-    normalizedHistory.forEach((message, index) => {
+    const formattedTurns = normalizedHistory.map((message, index) => {
       const isLast = index === normalizedHistory.length - 1;
-      const actor = message.role === "assistant" ? "model" : "user";
-
-      if (message.content) {
-        stepList.push({
-          type: "text",
-          role: actor,
-          text: message.content
-        });
-      }
-
+      const parts = [{ type: "text", text: message.content }];
       if (isLast && message.role === "user" && mediaAttachments.length) {
         mediaAttachments.forEach((attachment) => {
-          stepList.push({
+          parts.push({
             type: attachment.mimeType.startsWith("audio/") ? "audio" : "video",
-            role: "user",
             data: attachment.base64,
             mime_type: attachment.mimeType
           });
         });
       }
+      return {
+        role: message.role === "assistant" ? "model" : "user",
+        content: parts
+      };
     });
 
     const interactionPayload = {
       model: "gemini-3.5-flash-lite",
       system_instruction: sysPrompt,
-      input_format: "step_list",
-      input: stepList,
+      input: formattedTurns.length === 1 && !mediaAttachments.length
+        ? formattedTurns[0].content[0].text
+        : formattedTurns,
       store: false
     };
 
