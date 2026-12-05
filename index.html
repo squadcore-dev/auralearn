@@ -561,6 +561,22 @@
   <script src="./auralearn-v34-engine.js"></script>
   <script src="./learning-profile1.js"></script>
   <script src="./ui-translations1.js"></script>
-  <script src="./auth/auth-bootstrap.js"></script>
+  <script>
+    const authBootstrap = document.createElement("script");
+    authBootstrap.src = "./auth/auth-bootstrap.js";
+    authBootstrap.onerror = () => {
+      const status = document.getElementById("authStatus");
+      const signInButton = document.getElementById("googleSignInBtn");
+      const retryButton = document.getElementById("authRetryBtn");
+      if (status) {
+        status.textContent = "The deployed version is missing the authentication files. Upload the complete auth/ folder to GitHub Pages, then retry.";
+        status.dataset.state = "error";
+        status.hidden = false;
+      }
+      if (retryButton) retryButton.hidden = false;
+      if (signInButton) signInButton.hidden = true;
+    };
+    document.body.appendChild(authBootstrap);
+  </script>
 </body>
 </html>
