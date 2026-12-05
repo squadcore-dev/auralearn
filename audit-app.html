@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AuraLearn isolated audit app</title>
+</head>
+<body>
+  <script>
+    (async () => {
+      try {
+        if (new URLSearchParams(window.location.search).get("auratest") !== "1") {
+          throw new Error("The isolated audit app requires test mode.");
+        }
+        const responses = await Promise.all([
+          fetch("../index.html", { cache: "no-store" }),
+          fetch("./audit-isolation.js", { cache: "no-store" })
+        ]);
+        if (!responses[0].ok) {
+          throw new Error(`Could not load the app fixture (${responses[0].status}).`);
+        }
+        if (!responses[1].ok) {
+          throw new Error(`Could not load isolation guards (${responses[1].status}).`);
+        }
+        let html = await responses[0].text();
+        const isolationScript = await responses[1].text();
+        const isolation = `
+          <base href="../">
+          <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'none'; object-src 'none'; base-uri 'self';">
+          <script>
+            try {
+              ${isolationScript}
+            } catch (error) {
+              const policy = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+              if (policy) policy.content = "default-src 'none'; script-src 'none'";
+              document.documentElement.dataset.auditIsolationFailed = String(error && error.message || error);
+            }
+          <\/script>
+        `;
+        html = html.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${isolation}`);
+        if (!/<base\s/i.test(html) || !isolationScript.includes("installAuditIsolation")) {
+          throw new Error("Could not install the audit isolation guards.");
+        }
+        document.open();
+        document.write(html);
+        document.close();
+      } catch (error) {
+        document.body.textContent = `Audit app initialization failed: ${error.message}`;
+        window.__AURALEARN_AUDIT_APP_ERROR__ = String(error && error.message || error);
+      }
+    })();
+  </script>
+</body>
+</html>

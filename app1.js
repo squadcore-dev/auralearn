@@ -375,6 +375,7 @@ function setCloudSyncStatus(message, failed = false) {
 }
 
 function queueCloudSave() {
+  if (TEST_MODE) return;
   const uid = getCurrentAuthUid();
   if (!window.auralearnData || !uid) {
     setCloudSyncStatus("Cloud account unavailable. Changes were not saved.", true);
@@ -482,15 +483,14 @@ async function cleanupTestEnvironment() {
   activeStudent = state.students[0];
   saveState();
 
-  await new Promise((resolve) => {
+  await new Promise((resolve, reject) => {
     if (!window.indexedDB) {
-      resolve();
-      return;
+      throw new Error("IndexedDB is unavailable; isolated test data cannot be confirmed cleaned up.");
     }
     const request = indexedDB.deleteDatabase(MATERIAL_DB_NAME);
     request.onsuccess = resolve;
-    request.onerror = resolve;
-    request.onblocked = resolve;
+    request.onerror = () => reject(request.error || new Error("Could not remove isolated test IndexedDB."));
+    request.onblocked = () => reject(new Error("Isolated test IndexedDB cleanup was blocked."));
   });
   renderAll();
 }
@@ -1230,6 +1230,10 @@ ${notice}
 Your message was received: "${userInput.slice(0, 90)}"
 
 For an actual adaptive response, select an external provider and add its API key in Settings.`;
+  }
+
+  if (TEST_MODE) {
+    throw new Error("External AI providers are disabled in AuraLearn test mode.");
   }
 
   if (window.location.protocol === "file:") {

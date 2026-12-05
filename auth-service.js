@@ -87,8 +87,9 @@ async function subscribeToAuth(callback) {
       console.info("AuraLearn Google redirect sign-in completed.");
     }
   } catch (error) {
+    unsubscribe();
     console.error("AuraLearn could not complete Google redirect sign-in:", error);
-    callback(null, error);
+    throw error;
   }
   return unsubscribe;
 }

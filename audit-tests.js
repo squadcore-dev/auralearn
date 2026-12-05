@@ -1,33 +1,15 @@
 const results = document.getElementById("results");
 
-function snapshotLocalStorage() {
-  const snapshot = {};
-  for (let index = 0; index < window.localStorage.length; index += 1) {
-    const key = window.localStorage.key(index);
-    snapshot[key] = window.localStorage.getItem(key);
-  }
-  return snapshot;
-}
-
-function snapshotIndexedDbNames() {
-  if (!window.indexedDB || typeof window.indexedDB.databases !== "function") {
-    return null;
-  }
-  return window.indexedDB.databases().then((databases) =>
-    databases
-      .filter((database) => !String(database.name).endsWith("-test"))
-      .map((database) => ({ name: database.name, version: database.version }))
-      .sort((left, right) =>
-      String(left.name).localeCompare(String(right.name))
-      )
-  );
-}
+let activeBatch = null;
 
 async function test(name, run) {
   const item = document.createElement("li");
+  const record = { name, passed: false };
+  if (activeBatch) item.dataset.batchId = activeBatch.id;
   try {
     const result = await run();
     if (!result) throw new Error("Assertion failed");
+    record.passed = true;
     item.className = "pass";
     item.textContent = `PASS: ${name}`;
   } catch (error) {
@@ -35,22 +17,94 @@ async function test(name, run) {
     item.textContent = `FAIL: ${name} - ${error.message}`;
   }
   results.appendChild(item);
+  if (activeBatch) activeBatch.results.push(record);
+  return record.passed;
 }
 
-async function runBatch(app) {
+async function runBatch(app, batchId) {
+  const batch = { id: batchId, results: [] };
+  const previousBatch = activeBatch;
+  activeBatch = batch;
+  try {
   await test("Test mode is enabled", () => app.eval("AURALEARN_TEST_MODE === true"));
   await test("Test-only fixture is used", () => app.eval(`
     state.studentName === "Test Student" &&
     state.subjects[0].name === "Test Subject" &&
-    state.subjects[0].messages[0].provider === "AuraLearn Test Fixture"
+    state.subjects[0].messages[0].provider === "AuraLearn Test Fixture" &&
+    state.subjects[0].messages[0].text.includes("fictional test data")
   `));
-  await test("Production localStorage is not used", () => app.eval(`
-    appStorage !== window.localStorage &&
-    typeof appStorage.getItem === "function"
+  await test("Application storage is an isolated in-memory fixture", () => app.eval(`
+    (() => {
+      const marker = "__audit_storage_probe__";
+      try {
+        appStorage.setItem(marker, "fixture-only");
+        const isolated = appStorage !== undefined &&
+          appStorage.getItem(marker) === "fixture-only";
+        appStorage.removeItem(marker);
+        return isolated;
+      } catch (_) {
+        return false;
+      }
+    })()
+  `));
+  await test("Production localStorage is blocked before application scripts run", () => app.eval(`
+    __AURALEARN_AUDIT_ISOLATION__.localStorageBlocked === true &&
+    __AURALEARN_AUDIT_ISOLATION__.localStorageAccessAttempts === 0
   `));
   await test("IndexedDB uses a dedicated test namespace", () =>
     app.eval("MATERIAL_DB_NAME === 'auralearn-v34-course-materials-test'")
   );
+  await test("IndexedDB isolation permits only test-database cleanup", () => app.eval(`
+    __AURALEARN_AUDIT_ISOLATION__.indexedDbAccesses.every((access) =>
+      ["open", "delete"].includes(access.operation) &&
+      access.name === "auralearn-v34-course-materials-test"
+    )
+  `));
+  await test("Firebase and Firestore network access is blocked in the test document", () => app.eval(`
+    (() => {
+      const policy = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+      const content = policy && policy.content || "";
+      return content.includes("connect-src 'none'") &&
+        content.includes("script-src 'self'") &&
+        __AURALEARN_AUDIT_ISOLATION__.networkAttempts.length === 0 &&
+        __AURALEARN_AUDIT_ISOLATION__.policyViolations.length === 0 &&
+        typeof window.firebaseApp === "undefined" &&
+        typeof window.auralearnData === "undefined";
+    })()
+  `));
+  await test("Cloud saving is inert in test mode", () => app.eval(`
+    (() => {
+      const oldData = window.auralearnData;
+      const oldAuth = window.auralearnAuth;
+      let writes = 0;
+      window.auralearnData = { saveStudentData: () => { writes += 1; } };
+      window.auralearnAuth = { uid: "audit-fixture-user" };
+      try {
+        const result = window.auralearnQueueCloudSave();
+        return result === undefined && writes === 0;
+      } finally {
+        if (oldData === undefined) delete window.auralearnData;
+        else window.auralearnData = oldData;
+        if (oldAuth === undefined) delete window.auralearnAuth;
+        else window.auralearnAuth = oldAuth;
+      }
+    })()
+  `));
+  await test("External AI providers are blocked in test mode", async () => app.eval(`
+    (async () => {
+      const previousProvider = state.provider;
+      state.provider = "openai";
+      try {
+        await callAI("fictional audit prompt");
+        return false;
+      } catch (error) {
+        return error.message === "External AI providers are disabled in AuraLearn test mode." &&
+          __AURALEARN_AUDIT_ISOLATION__.networkAttempts.length === 0;
+      } finally {
+        state.provider = previousProvider;
+      }
+    })()
+  `));
   await test("Chat attachment state is initialized", () =>
     app.eval("typeof chatAttachments !== 'undefined'")
   );
@@ -301,89 +355,212 @@ async function runBatch(app) {
       getActiveAssessment().status === "idle"
     `))
   );
+  await test("Deleting a course without an attachment uses the isolated IndexedDB", async () =>
+    app.eval(`
+      (async () => {
+        const subject = getActiveSubject();
+        const previousConfirm = window.confirm;
+        const previousAlert = window.alert;
+        const alerts = [];
+        window.confirm = () => true;
+        window.alert = (message) => alerts.push(String(message));
+        try {
+          const attachment = await getCourseFile(activeStudent.id, subject.id);
+          if (attachment) return false;
+          await deleteCourse(subject.id);
+          const accesses = __AURALEARN_AUDIT_ISOLATION__.indexedDbAccesses;
+          return (
+            !state.subjects.some((entry) => entry.id === subject.id) &&
+            alerts.length === 0 &&
+            accesses.some((access) =>
+              access.operation === "open" &&
+              access.name === "auralearn-v34-course-materials-test"
+            ) &&
+            accesses.every((access) =>
+              ["open", "delete"].includes(access.operation) &&
+              access.name === "auralearn-v34-course-materials-test"
+            )
+          );
+        } finally {
+          window.confirm = previousConfirm;
+          window.alert = previousAlert;
+        }
+      })()
+    `)
+  );
+  } finally {
+    activeBatch = previousBatch;
+  }
+  return batch.results;
+}
+
+async function snapshotFixtureState(app) {
+  const serialized = await app.eval(`JSON.stringify({
+    conversations: state.subjects.map((subject) => ({
+      id: subject.id,
+      messages: subject.messages
+    })),
+    xp: { total: state.xp, log: state.xpLog },
+    mastery: {
+      evidence: state.evidenceLog,
+      concepts: state.subjects.map((subject) => ({ id: subject.id, concepts: subject.concepts }))
+    },
+    assessmentHistory: state.subjects.map((subject) => ({
+      id: subject.id,
+      history: getActiveAssessment(subject).history
+    }))
+  })`);
+  return JSON.parse(serialized);
+}
+
+async function restoreFixtureState(app, snapshot) {
+  const fixture = JSON.stringify(snapshot);
+  return app.eval(`(() => {
+    const fixture = ${fixture};
+    fixture.conversations.forEach((saved) => {
+      const subject = state.subjects.find((entry) => entry.id === saved.id);
+      if (subject) subject.messages = saved.messages;
+    });
+    fixture.mastery.concepts.forEach((saved) => {
+      const subject = state.subjects.find((entry) => entry.id === saved.id);
+      if (subject) subject.concepts = saved.concepts;
+    });
+    fixture.assessmentHistory.forEach((saved) => {
+      const subject = state.subjects.find((entry) => entry.id === saved.id);
+      if (subject) getActiveAssessment(subject).history = saved.history;
+    });
+    state.xp = fixture.xp.total;
+    state.xpLog = fixture.xp.log;
+    state.evidenceLog = fixture.mastery.evidence;
+    if (activeStudent) {
+      activeStudent.xp = fixture.xp.total;
+      activeStudent.xpLog = fixture.xp.log;
+      activeStudent.evidenceLog = fixture.mastery.evidence;
+    }
+    if (typeof renderAll === "function") renderAll();
+    return true;
+  })()`);
+}
+
+async function executeBatch(app, id, baseline) {
+  const batch = { id, results: [] };
+  try {
+    try {
+      batch.results.push(...await runBatch(app, id));
+    } catch (error) {
+      activeBatch = batch;
+      await test("Selected audit tests completed", () => {
+        throw error;
+      });
+    }
+  } finally {
+    activeBatch = batch;
+    await test("Test fixture cleanup succeeds", async () => {
+      if (app.AURALEARN_TEST_MODE !== true ||
+          typeof app.cleanupTestEnvironment !== "function") {
+        throw new Error("Isolated test cleanup is unavailable.");
+      }
+      try {
+        await app.cleanupTestEnvironment();
+      } finally {
+        if (baseline) await restoreFixtureState(app, baseline);
+      }
+      return true;
+    });
+    activeBatch = null;
+  }
+
+  activeBatch = batch;
+  for (const section of ["conversations", "xp", "mastery", "assessmentHistory"]) {
+    const labels = {
+      conversations: "Conversations remained unchanged",
+      xp: "XP remained unchanged",
+      mastery: "Mastery records remained unchanged",
+      assessmentHistory: "Assessment history remained unchanged"
+    };
+    await test(labels[section], async () => {
+      if (!baseline) return false;
+      const current = await snapshotFixtureState(app);
+      if (JSON.stringify(current[section]) !== JSON.stringify(baseline[section])) {
+        throw new Error(`Fixture mismatch after cleanup (${section}).`);
+      }
+      return true;
+    });
+  }
+  await test("Production storage and cloud remained inaccessible", () => app.eval(`
+    (() => {
+      const isolation = __AURALEARN_AUDIT_ISOLATION__;
+      return isolation.localStorageAccessAttempts === 0 &&
+        isolation.indexedDbAccesses.every((access) =>
+          ["open", "delete"].includes(access.operation) &&
+          access.name === "auralearn-v34-course-materials-test"
+        ) &&
+        isolation.networkAttempts.length === 0 &&
+        isolation.policyViolations.length === 0;
+    })()
+  `));
+  activeBatch = null;
+  return batch.results;
 }
 
 async function runTests(frame) {
   const app = frame.contentWindow;
-  const localBefore = snapshotLocalStorage();
-  const indexedBefore = await snapshotIndexedDbNames();
-
+  let baseline = null;
   try {
-    if (app.AURALEARN_TEST_MODE !== true) {
-      throw new Error("Test environment refused initialization; production storage guard did not activate.");
-    }
-    await runBatch(app);
+    baseline = await snapshotFixtureState(app);
   } catch (error) {
-    await test("Safe initialization and execution", () => {
+    await test("Fictional fixture baseline is available", () => {
       throw error;
     });
-  } finally {
-    if (app.AURALEARN_TEST_MODE === true && typeof app.cleanupTestEnvironment === "function") {
-      try {
-        await app.cleanupTestEnvironment();
-      } catch (error) {
-        await test("Cleanup safety", () => {
-          throw error;
-        });
-      }
-    }
   }
 
-  await test("localStorage remained unchanged", () =>
-    JSON.stringify(snapshotLocalStorage()) === JSON.stringify(localBefore)
+  const firstResults = await executeBatch(app, "audit-run-1", baseline);
+  const secondResults = await executeBatch(app, "audit-run-2", baseline);
+  const summaryBatch = { id: "audit-summary", results: [] };
+  activeBatch = summaryBatch;
+  await test("Repeated execution runs every selected test and every new result passes", () =>
+    firstResults.length > 0 &&
+    secondResults.length === firstResults.length &&
+    secondResults.every((result, index) =>
+      result.passed && result.name === firstResults[index].name
+    )
   );
-  await test("Conversations remained unchanged", () =>
-    JSON.stringify(snapshotLocalStorage()) === JSON.stringify(localBefore)
-  );
-  await test("XP remained unchanged", () =>
-    JSON.stringify(snapshotLocalStorage()) === JSON.stringify(localBefore)
-  );
-  await test("Mastery records remained unchanged", () =>
-    JSON.stringify(snapshotLocalStorage()) === JSON.stringify(localBefore)
-  );
-  await test("Assessment history remained unchanged", () =>
-    JSON.stringify(snapshotLocalStorage()) === JSON.stringify(localBefore)
-  );
-  const indexedAfter = await snapshotIndexedDbNames();
-  await test("IndexedDB database list remained unchanged", () =>
-    indexedBefore === null || indexedAfter === null ||
-    JSON.stringify(indexedAfter) === JSON.stringify(indexedBefore)
-  );
-  await test("Production student data remained untouched", () =>
-    JSON.stringify(snapshotLocalStorage()) === JSON.stringify(localBefore)
-  );
-  await test("Repeated execution is consistent", async () => {
-    await app.cleanupTestEnvironment();
-    const beforePasses = results.querySelectorAll(".pass").length;
-    await runBatch(app);
-    const afterPasses = results.querySelectorAll(".pass").length;
-    await app.cleanupTestEnvironment();
-    return afterPasses > beforePasses;
-  });
+  activeBatch = null;
 }
 
 const frame = document.getElementById("app");
 
+let auditStarted = false;
 function runTestsWhenReady() {
-  const app = frame.contentWindow;
-  const appDocument = frame.contentDocument;
-  if (
-    !appDocument ||
-    appDocument.readyState !== "complete" ||
-    app.location.href !== frame.src
-  ) {
-    frame.addEventListener("load", runTestsWhenReady, { once: true });
-    return;
+  const startedAt = Date.now();
+  function waitForApp() {
+    if (auditStarted) return;
+    const app = frame.contentWindow;
+    const appDocument = frame.contentDocument;
+    if (
+      appDocument &&
+      appDocument.readyState === "complete" &&
+      app.AURALEARN_TEST_MODE === true &&
+      typeof app.cleanupTestEnvironment === "function" &&
+      typeof app.auralearnQueueCloudSave === "function"
+    ) {
+      auditStarted = true;
+      runTests(frame);
+      return;
+    }
+    if (Date.now() - startedAt >= 20000) {
+      auditStarted = true;
+      test("Isolated audit app initialized", () => {
+        throw new Error(
+          app.__AURALEARN_AUDIT_APP_ERROR__ ||
+          "The test-mode app did not initialize before the timeout."
+        );
+      });
+      return;
+    }
+    window.setTimeout(waitForApp, 50);
   }
-  runTests(frame);
+  waitForApp();
 }
 
-if (
-  frame.contentDocument &&
-  frame.contentDocument.readyState === "complete" &&
-  frame.contentWindow.location.href === frame.src
-) {
-  runTestsWhenReady();
-} else {
-  frame.addEventListener("load", runTestsWhenReady, { once: true });
-}
+runTestsWhenReady();

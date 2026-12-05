@@ -108,10 +108,8 @@ function isLegacyEngineeringSeedProfile(profile) {
 
 function normalizeLearningProfile(profile, options = {}) {
   const { fallbackToSeed = false } = options;
-  if (isLegacyEngineeringSeedProfile(profile)) {
-    return createSeedLearningProfile();
-  }
-  const base = fallbackToSeed ? createSeedLearningProfile() : createEmptyLearningProfile();
+  const migratingLegacySeed = isLegacyEngineeringSeedProfile(profile);
+  const base = fallbackToSeed || migratingLegacySeed ? createSeedLearningProfile() : createEmptyLearningProfile();
   if (!profile || typeof profile !== "object") return base;
 
   const academicBackground = sanitizeProfileText(profile.academic_background);
@@ -123,9 +121,15 @@ function normalizeLearningProfile(profile, options = {}) {
     : base.learning_history;
 
   return {
-    academic_background: academicBackground || (fallbackToSeed && profile.academic_background === undefined ? base.academic_background : ""),
-    cognitive_style: cognitiveStyle || (fallbackToSeed && profile.cognitive_style === undefined ? base.cognitive_style : ""),
-    explanation_preferences: explanationPreferences || (fallbackToSeed && profile.explanation_preferences === undefined ? base.explanation_preferences : ""),
+    academic_background: migratingLegacySeed && String(profile.academic_background || "").toLowerCase().includes("computer engineering & informatics")
+      ? base.academic_background
+      : academicBackground || ((fallbackToSeed || migratingLegacySeed) && profile.academic_background === undefined ? base.academic_background : ""),
+    cognitive_style: migratingLegacySeed && String(profile.cognitive_style || "").toLowerCase().includes("systems-oriented thinker")
+      ? base.cognitive_style
+      : cognitiveStyle || ((fallbackToSeed || migratingLegacySeed) && profile.cognitive_style === undefined ? base.cognitive_style : ""),
+    explanation_preferences: migratingLegacySeed && String(profile.explanation_preferences || "").toLowerCase().includes("arabic explanations with english/french technical terms")
+      ? base.explanation_preferences
+      : explanationPreferences || ((fallbackToSeed || migratingLegacySeed) && profile.explanation_preferences === undefined ? base.explanation_preferences : ""),
     learning_history: learningHistory
   };
 }
@@ -276,7 +280,7 @@ function buildTaskConfig({
         isSummative
           ? "SUMMATIVE INTEGRITY LOCK: Strictly NO hints, worked solutions, or answer reveals. Never mark independentEvidence=true."
           : "FORMATIVE MODE: Ask one focused diagnostic/application question at a time and evaluate reasoning over exact wording.",
-        "PROGRESS MARKER: When assessing an answer, append <AURA_PROGRESS>{\"concept\":\"short name\",\"state\":\"UNKNOWN|DEVELOPING|PRACTICING|REQUIRES REVIEW|MASTERED\",\"evidenceLevel\":0,\"independentEvidence\":true,\"evidence\":\"from answer\",\"reason\":\"brief rationale\",\"adaptiveLevel\":\"beginner|developing|proficient|advanced\"}</AURA_PROGRESS>. Never set XP or units.",
+        `PROGRESS MARKER: When assessing an answer, append <AURA_PROGRESS>{"concept":"short name","state":"DEVELOPING","evidenceLevel":1,"independentEvidence":false,"evidence":"from answer","reason":"brief rationale","adaptiveLevel":"beginner"}</AURA_PROGRESS> with valid values: state UNKNOWN|DEVELOPING|PRACTICING|REQUIRES REVIEW|MASTERED, integer evidenceLevel 0-4, adaptiveLevel beginner|developing|proficient|advanced. ${isSummative ? "For summative assessments independentEvidence must remain false." : "Set independentEvidence=true only for distinct, unassisted evidence; otherwise false."} Never set XP or units.`,
         `CONTEXT: Subject=${compactText(ctx.subjectName || "General", 80)} | Assessment=${assessmentState} | Lang=${compactText(targetLanguage, 40)}`,
         ctx.conceptSummary ? `CONCEPTS: ${compactText(ctx.conceptSummary, 240)}` : ""
       ].filter(Boolean).join("\n"),
@@ -317,7 +321,7 @@ function buildTaskConfig({
     "ROLE: AuraLearn v3.4 Adaptive AI Tutor. Diagnose why an error occurred, verify independent understanding (E0-E4), and respect source fidelity and privacy (never request home address or passwords).",
     "STYLE: Clear and practical. Adapt examples and terminology to the subject and the learner's background. Use plain language, a manageable number of steps, and the learner's preferred language.",
     "PEDAGOGY: Teach one main concept at a time and ask 1 focused question (wait for response unless full summary requested). Never repeat an unchanged explanation after a failure; never inflate mastery from assisted work or fabricate saved records/events/media.",
-    "PROGRESS MARKER: For an assessable student answer only, append at the very end: <AURA_PROGRESS>{\"concept\":\"short name\",\"state\":\"UNKNOWN|DEVELOPING|PRACTICING|REQUIRES REVIEW|MASTERED\",\"evidenceLevel\":0,\"independentEvidence\":true,\"evidence\":\"from answer\",\"reason\":\"brief rationale\",\"adaptiveLevel\":\"beginner|developing|proficient|advanced\"}</AURA_PROGRESS>. Never set XP or units; never use independentEvidence=true if assisted." + summativeRule,
+    "PROGRESS MARKER: For an assessable student answer only, append at the very end <AURA_PROGRESS>{\"concept\":\"short name\",\"state\":\"DEVELOPING\",\"evidenceLevel\":1,\"independentEvidence\":false,\"evidence\":\"from answer\",\"reason\":\"brief rationale\",\"adaptiveLevel\":\"beginner\"}</AURA_PROGRESS> with valid values: state UNKNOWN|DEVELOPING|PRACTICING|REQUIRES REVIEW|MASTERED, integer evidenceLevel 0-4, adaptiveLevel beginner|developing|proficient|advanced. Set independentEvidence=true only for distinct, unassisted evidence; otherwise false. Never set XP or units." + summativeRule,
     "",
     profileBlock,
     "",

@@ -114,23 +114,35 @@ function buildWeeklyPlanProposal({
   });
   const totalWeight = weightList.reduce((sum, item) => sum + item.weight, 0) || 1;
 
-  const allocations = weightList.map((item) => ({
-    subjectId: item.subject.id || "general",
-    subjectName: item.subject.name || "Core Study",
-    hoursPerWeek: Math.round((targetWeeklyHours * (item.weight / totalWeight)) * 10) / 10
-  }));
-
-  const allocatedSum = allocations.reduce((sum, item) => sum + item.hoursPerWeek, 0);
-  if (allocatedSum > capacity.usableStudyHours && allocations.length) {
-    const excess = Math.round((allocatedSum - capacity.usableStudyHours) * 10) / 10;
-    allocations[0].hoursPerWeek = Math.max(0, Math.round((allocations[0].hoursPerWeek - excess) * 10) / 10);
+  const targetTenths = Math.floor(targetWeeklyHours * 10 + 1e-8);
+  const shares = weightList.map((item, index) => {
+    const exactTenths = targetTenths * (item.weight / totalWeight);
+    const wholeTenths = Math.floor(exactTenths);
+    return {
+      subjectId: item.subject.id || "general",
+      subjectName: item.subject.name || "Core Study",
+      weight: item.weight,
+      index,
+      tenths: wholeTenths,
+      remainder: exactTenths - wholeTenths
+    };
+  });
+  let remainingTenths = targetTenths - shares.reduce((sum, item) => sum + item.tenths, 0);
+  const remainderOrder = [...shares].sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (let i = 0; i < remainingTenths; i += 1) {
+    remainderOrder[i % remainderOrder.length].tenths += 1;
   }
+  const allocations = shares.map((item) => ({
+    subjectId: item.subjectId,
+    subjectName: item.subjectName,
+    hoursPerWeek: item.tenths / 10
+  }));
 
   return {
     status: accepted ? "accepted" : "proposal",
     accepted: Boolean(accepted),
     usableStudyHours: capacity.usableStudyHours,
-    plannedHours: Math.min(capacity.usableStudyHours, Math.round(allocations.reduce((s, a) => s + a.hoursPerWeek, 0) * 10) / 10),
+    plannedHours: Math.round(allocations.reduce((s, a) => s + a.hoursPerWeek, 0) * 10) / 10,
     overbooked: capacity.overbooked,
     allocations,
     isScheduleProposalOnly: true,
@@ -162,10 +174,27 @@ function transitionConceptState({
   const safeCurrent = KNOWLEDGE_STATES.includes(currentState) ? currentState : "UNKNOWN";
   const safeProposed = KNOWLEDGE_STATES.includes(proposedState) ? proposedState : "DEVELOPING";
   const effectiveEvidence = validateEvidenceLevel(proposedEvidenceLevel, { assisted, isSummative });
-  const nextEvidenceLevel = Math.max(Number(currentEvidenceLevel) || 0, effectiveEvidence);
+  const currentLevel = Number(currentEvidenceLevel);
+  const nextEvidenceLevel = Math.max(
+    Number.isInteger(currentLevel) ? Math.max(0, Math.min(4, currentLevel)) : 0,
+    effectiveEvidence
+  );
+  const parsedIndependentCount = Number(independentCount);
+  const safeIndependentCount = Number.isFinite(parsedIndependentCount) && Number.isInteger(parsedIndependentCount)
+    ? Math.max(0, parsedIndependentCount)
+    : 0;
+
+  if (isSummative) {
+    return {
+      state: safeCurrent,
+      evidenceLevel: Number.isInteger(currentLevel) ? Math.max(0, Math.min(4, currentLevel)) : 0,
+      reviewFlag: false,
+      downgraded: false
+    };
+  }
 
   if (safeCurrent === "MASTERED") {
-    if (confirmedRegression) {
+    if (confirmedRegression && !assisted) {
       return {
         state: "REQUIRES REVIEW",
         evidenceLevel: nextEvidenceLevel,
@@ -173,7 +202,8 @@ function transitionConceptState({
         downgraded: true
       };
     }
-    if (isolatedMistake || safeProposed === "DEVELOPING" || safeProposed === "UNKNOWN") {
+    if (isolatedMistake || safeProposed === "DEVELOPING" || safeProposed === "UNKNOWN" ||
+        safeProposed === "REQUIRES REVIEW" || assisted) {
       return {
         state: "MASTERED",
         evidenceLevel: nextEvidenceLevel,
@@ -189,7 +219,7 @@ function transitionConceptState({
     };
   }
 
-  if (assisted || isSummative) {
+  if (assisted) {
     const capped = safeProposed === "MASTERED" ? "PRACTICING" : safeProposed;
     return {
       state: capped === "REQUIRES REVIEW" ? "REQUIRES REVIEW" : (capped === "UNKNOWN" ? "DEVELOPING" : capped),
@@ -200,7 +230,7 @@ function transitionConceptState({
   }
 
   if (safeCurrent === "REQUIRES REVIEW") {
-    if (safeProposed === "MASTERED" && effectiveEvidence >= 3 && independentCount >= 1) {
+    if (safeProposed === "MASTERED" && effectiveEvidence >= 3 && safeIndependentCount >= 2) {
       return { state: "MASTERED", evidenceLevel: nextEvidenceLevel, reviewFlag: false, downgraded: false };
     }
     return {
@@ -212,7 +242,7 @@ function transitionConceptState({
   }
 
   let nextState = safeProposed;
-  if (nextState === "MASTERED" && (independentCount < 2 || effectiveEvidence < 3)) {
+  if (nextState === "MASTERED" && (safeIndependentCount < 2 || effectiveEvidence < 3)) {
     nextState = "PRACTICING";
   }
   return {
@@ -230,7 +260,10 @@ function computeNextReviewSchedule({
   repeatedFailure = false,
   fromDate = new Date()
 } = {}) {
-  const safeIndex = Math.max(0, Math.min(SPACED_INTERVALS_DAYS.length - 1, Number(intervalIndex) || 0));
+  const parsedIndex = Number(intervalIndex);
+  const safeIndex = Number.isFinite(parsedIndex)
+    ? Math.max(0, Math.min(SPACED_INTERVALS_DAYS.length - 1, Math.floor(parsedIndex)))
+    : 0;
   let nextIndex = safeIndex;
   let countedAsIndependentRetention = !assisted;
   let needsRediagnosis = false;
@@ -288,20 +321,28 @@ function evaluateObjectives(objectives = []) {
 function awardSessionXp({ xp = 0, xpLog = [], rewardId = "", amount = 0, independent = false, createdAt = new Date().toISOString() } = {}) {
   const safeXp = Number.isFinite(Number(xp)) ? Math.max(0, Math.min(1000000, Math.floor(Number(xp)))) : 0;
   const safeLog = Array.isArray(xpLog) ? [...xpLog] : [];
-  const safeAmount = Number.isFinite(Number(amount)) ? Math.max(0, Math.floor(Number(amount))) : 0;
+  const requestedAmount = Number.isFinite(Number(amount)) ? Math.max(0, Math.floor(Number(amount))) : 0;
+  const validRewardId = typeof rewardId === "string" || (typeof rewardId === "number" && Number.isFinite(rewardId));
+  const normalizedRewardId = validRewardId ? String(rewardId).trim() : "";
 
-  if (!independent || !rewardId || safeAmount <= 0) {
+  if (!independent || !normalizedRewardId || requestedAmount <= 0) {
     return { xp: safeXp, xpLog: safeLog, awarded: 0, duplicate: false };
   }
   const alreadyRewarded = safeLog.some((entry) =>
-    typeof entry === "string" ? entry === rewardId : entry?.id === rewardId
+    typeof entry === "string"
+      ? entry.trim() === normalizedRewardId
+      : String(entry?.id ?? "").trim() === normalizedRewardId
   );
   if (alreadyRewarded) {
     return { xp: safeXp, xpLog: safeLog, awarded: 0, duplicate: true };
   }
-  const nextXp = Math.max(0, Math.min(1000000, safeXp + safeAmount));
-  safeLog.push({ id: rewardId, amount: safeAmount, createdAt });
-  return { xp: nextXp, xpLog: safeLog, awarded: safeAmount, duplicate: false };
+  const awarded = Math.min(requestedAmount, 1000000 - safeXp);
+  if (awarded <= 0) {
+    return { xp: safeXp, xpLog: safeLog, awarded: 0, duplicate: false };
+  }
+  const nextXp = safeXp + awarded;
+  safeLog.push({ id: normalizedRewardId, amount: awarded, createdAt });
+  return { xp: nextXp, xpLog: safeLog, awarded, duplicate: false };
 }
 
 function formatOnboardingForPrompt(onboarding = {}) {
@@ -330,7 +371,21 @@ function buildLearningSnapshot({
 } = {}) {
   const capacity = calculateUsableStudyHours(onboarding);
   const concepts = Array.isArray(subject?.concepts) ? subject.concepts : [];
-  const history = Array.isArray(profile?.learning_history) ? profile.learning_history.slice(-5) : [];
+  const historyEntries = [];
+  if (Array.isArray(profile?.learning_history)) {
+    for (const item of profile.learning_history) {
+      if (typeof item !== "string") continue;
+      const text = sanitizePrivacyText(item, 280);
+      if (!text) continue;
+      const duplicateIndex = historyEntries.findIndex((entry) =>
+        entry.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim() ===
+        text.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ").trim()
+      );
+      if (duplicateIndex >= 0) historyEntries.splice(duplicateIndex, 1);
+      historyEntries.push(text);
+    }
+  }
+  const history = historyEntries.slice(-5);
   const planStatus = planner
     ? `${planner.status.toUpperCase()} (${planner.plannedHours}h/wk of ${capacity.usableStudyHours}h usable; proposal-only, no guaranteed push notifications)`
     : `${capacity.usableStudyHours}h/wk usable study capacity (no active weekly plan proposal yet)`;

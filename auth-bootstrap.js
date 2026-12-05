@@ -13,6 +13,8 @@
   let dataApi = null;
   let hasLoadedApp = false;
   let wasAuthenticated = false;
+  let authStateUnsubscribe = null;
+  let authRetryInFlight = false;
 
   function setStatus(message, isError, isVisible = false) {
     if (!status) return;
@@ -134,24 +136,36 @@
           try {
             await authApi.signInWithGoogle();
           } catch (error) {
-                console.error("AuraLearn sign-in button handler failed:", error);
+            console.error("AuraLearn sign-in button handler failed:", error);
             setStatus(authErrorMessage(error), true);
             signInButton.disabled = false;
           }
         });
       }
 
-      const retryAuth = () => {
+      const retryAuth = async () => {
+        if (authRetryInFlight) return;
+        authRetryInFlight = true;
         if (retryButton) retryButton.hidden = true;
         setStatus("Checking your sign-in…", false, true);
-        void authApi.subscribeToAuth(handleAuthState).catch((error) => {
+        if (authStateUnsubscribe) {
+          authStateUnsubscribe();
+          authStateUnsubscribe = null;
+        }
+        try {
+          authStateUnsubscribe = await authApi.subscribeToAuth(handleAuthState);
+        } catch (error) {
+          console.error("AuraLearn could not start auth-state monitoring:", error);
           setStatus(authErrorMessage(error), true);
           if (retryButton) retryButton.hidden = false;
-        });
+        } finally {
+          authRetryInFlight = false;
+        }
       };
       if (retryButton) retryButton.addEventListener("click", retryAuth);
-      retryAuth();
+      void retryAuth();
     } catch (error) {
+      console.error("AuraLearn secure services could not start:", error);
       setStatus(`Secure services could not start: ${error.message}`, true);
       if (retryButton) retryButton.hidden = false;
     }
