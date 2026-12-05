@@ -134,6 +134,7 @@
           try {
             await authApi.signInWithGoogle();
           } catch (error) {
+                console.error("AuraLearn sign-in button handler failed:", error);
             setStatus(authErrorMessage(error), true);
             signInButton.disabled = false;
           }

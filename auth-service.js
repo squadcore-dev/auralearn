@@ -19,8 +19,13 @@ function isRedirectPreferred() {
 
 async function signInWithGoogle() {
   if (isRedirectPreferred()) {
-    await signInWithRedirect(auth, googleProvider);
-    return;
+    try {
+      await signInWithRedirect(auth, googleProvider);
+      return;
+    } catch (error) {
+      console.error("AuraLearn Google redirect sign-in failed:", error);
+      throw error;
+    }
   }
   try {
     let timeoutId;
@@ -42,9 +47,15 @@ async function signInWithGoogle() {
     }
   } catch (error) {
     if (error.code === "auth/popup-blocked" || error.code === "auth/popup-timeout") {
-      await signInWithRedirect(auth, googleProvider);
-      return;
+      try {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      } catch (redirectError) {
+        console.error("AuraLearn Google redirect fallback failed:", redirectError);
+        throw redirectError;
+      }
     }
+    console.error("AuraLearn Google popup sign-in failed:", error);
     throw error;
   }
 }
@@ -70,7 +81,15 @@ async function subscribeToAuth(callback) {
       callback(null, error);
     }
   }, (error) => callback(null, error));
-  void getRedirectResult(auth).catch((error) => callback(null, error));
+  try {
+    const redirectResult = await getRedirectResult(auth);
+    if (redirectResult?.user) {
+      console.info("AuraLearn Google redirect sign-in completed.");
+    }
+  } catch (error) {
+    console.error("AuraLearn could not complete Google redirect sign-in:", error);
+    callback(null, error);
+  }
   return unsubscribe;
 }
 

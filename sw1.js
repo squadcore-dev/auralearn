@@ -1,4 +1,4 @@
-const CACHE_NAME = "auralearn-v34-cache-v16";
+const CACHE_NAME = "auralearn-v34-cache-v17";
 const FILES = [
   "./",
   "./index.html",
@@ -56,15 +56,26 @@ self.addEventListener("fetch", (event) => {
   const isDocumentNavigation = event.request.mode === "navigate";
 
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, requestUrl.pathname.includes("/auth/")
+      ? { cache: "no-store" }
+      : undefined)
       .then((response) => {
         if (response && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          if (!requestUrl.pathname.includes("/auth/")) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
         }
         return isDocumentNavigation ? withPopupCompatibleOpenerPolicy(response) : response;
       })
       .catch(async () => {
+        if (requestUrl.pathname.includes("/auth/")) {
+          return new Response("Authentication script unavailable.", {
+            status: 503,
+            statusText: "Authentication unavailable",
+            headers: { "Content-Type": "text/plain; charset=utf-8" }
+          });
+        }
         const response = await caches.match(event.request);
         return isDocumentNavigation ? withPopupCompatibleOpenerPolicy(response) : response;
       })

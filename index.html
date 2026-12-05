@@ -565,6 +565,7 @@
     const authBootstrap = document.createElement("script");
     authBootstrap.src = "./auth/auth-bootstrap.js";
     authBootstrap.onerror = () => {
+      console.error("AuraLearn authentication bootstrap could not load:", authBootstrap.src);
       const status = document.getElementById("authStatus");
       const signInButton = document.getElementById("googleSignInBtn");
       const retryButton = document.getElementById("authRetryBtn");
