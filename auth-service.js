@@ -13,7 +13,8 @@ const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
 function isRedirectPreferred() {
-  return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+    /(^|\.)github\.io$/i.test(window.location.hostname);
 }
 
 async function signInWithGoogle() {

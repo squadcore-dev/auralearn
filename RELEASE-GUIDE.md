@@ -13,7 +13,7 @@ Do not publish APK, AAB, EXE, MSI, or App Store download links until those artif
 ## Prerequisites for Android TWA
 
 1. Publish the complete site, including `index.html`, `manifest1.json`, `sw1.js`, scripts, styles, and icons, at the configured HTTPS host.
-2. Verify that the site returns HTTP 200 and that its manifest and service worker load at the published base path. The current checked URL, `https://squadcore-dev.github.io/AuraLearn/`, returned HTTP 404 during this audit; fix the GitHub Pages deployment or provide the correct production URL before building.
+2. Verify that the site returns HTTP 200 and that its manifest and service worker load at the published base path. The GitHub Pages URL is case-sensitive and is currently `https://squadcore-dev.github.io/auralearn/` (lowercase repository name). Upload the complete repository, including the `auth/` directory and `firebase-config.js`, before testing sign-in.
 3. Install Node.js, Java 17, Android Studio, and the Android SDK (including platform tools and build tools).
 4. Install Bubblewrap (`npm install --global @bubblewrap/cli`) and initialize/build the TWA from the published manifest. Review the generated Android project and test it on a physical Android device.
 5. Generate and securely back up a release signing keystore. Never commit it or put its password in this repository.
