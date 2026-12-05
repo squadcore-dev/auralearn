@@ -22,9 +22,25 @@ async function signInWithGoogle() {
     return;
   }
   try {
-    await signInWithPopup(auth, googleProvider);
+    let timeoutId;
+    const popupTimeout = new Promise((_, reject) => {
+      timeoutId = window.setTimeout(() => {
+        const error = new Error("Google sign-in did not respond.");
+        error.code = "auth/popup-timeout";
+        reject(error);
+      }, 30000);
+    });
+
+    try {
+      await Promise.race([
+        signInWithPopup(auth, googleProvider),
+        popupTimeout
+      ]);
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
   } catch (error) {
-    if (error.code === "auth/popup-blocked") {
+    if (error.code === "auth/popup-blocked" || error.code === "auth/popup-timeout") {
       await signInWithRedirect(auth, googleProvider);
       return;
     }

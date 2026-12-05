@@ -34,6 +34,9 @@
     if (error?.code === "auth/popup-blocked") {
       return "Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.";
     }
+    if (error?.code === "auth/popup-timeout") {
+      return "Google sign-in did not respond in time. Check your connection or pop-up blocker, then try again.";
+    }
     if (error?.code === "auth/network-request-failed") {
       return "Google sign-in could not reach Firebase. Check your connection and try again.";
     }
@@ -107,12 +110,10 @@
       config.appId && !config.appId.startsWith("YOUR_");
     if (!configured) {
       setStatus("Authentication is not configured. Add this app’s Firebase web config to firebase-config.js; private app data remains locked.", true);
-      if (signInButton) signInButton.hidden = true;
       return;
     }
     if (window.location.protocol === "file:") {
       setStatus("Google sign-in cannot run from a file:// address. Serve the app from localhost or HTTPS, and authorize that hostname in Firebase.", true);
-      if (signInButton) signInButton.hidden = true;
       return;
     }
 
@@ -126,6 +127,7 @@
       dataApi = dataModule.dataService;
       if (signInButton) {
         signInButton.hidden = false;
+        signInButton.disabled = false;
         signInButton.addEventListener("click", async () => {
           signInButton.disabled = true;
           setStatus("Opening Google sign-in…", false, true);
@@ -168,7 +170,10 @@
         return;
       }
       setStatus("Sign in with Google to open your private learning space.");
-      if (signInButton) signInButton.disabled = false;
+      if (signInButton) {
+        signInButton.hidden = false;
+        signInButton.disabled = false;
+      }
       return;
     }
 
