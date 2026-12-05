@@ -7,18 +7,13 @@ import {
   signOut as firebaseSignOut
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import { auth } from "../firebase.js";
-import { ensureUserRecord } from "./data-service.js";
+import { prefersRedirectSignIn } from "./sign-in-mode.mjs";
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
-function isRedirectPreferred() {
-  return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
-    /(^|\.)github\.io$/i.test(window.location.hostname);
-}
-
 async function signInWithGoogle() {
-  if (isRedirectPreferred()) {
+  if (prefersRedirectSignIn(navigator.userAgent)) {
     try {
       await signInWithRedirect(auth, googleProvider);
       return;
@@ -65,22 +60,11 @@ async function signOut() {
 }
 
 async function subscribeToAuth(callback) {
-  const unsubscribe = onAuthStateChanged(auth, async (user) => {
-    if (!user) {
-      callback(null, null);
-      return;
-    }
-    try {
-      await ensureUserRecord(user.uid, {
-        email: user.email || "",
-        displayName: user.displayName || "",
-        photoURL: user.photoURL || ""
-      });
-      callback(user, null);
-    } catch (error) {
-      callback(null, error);
-    }
-  }, (error) => callback(null, error));
+  const unsubscribe = onAuthStateChanged(
+    auth,
+    (user) => callback(user, null),
+    (error) => callback(null, error)
+  );
   try {
     const redirectResult = await getRedirectResult(auth);
     if (redirectResult?.user) {

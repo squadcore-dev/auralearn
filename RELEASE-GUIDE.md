@@ -60,13 +60,13 @@ firebase login
 firebase deploy --only firestore:indexes --project auralearn-49bd1
 ```
 
-The service worker adds `Cross-Origin-Opener-Policy: same-origin-allow-popups` to controlled page navigations for Google popup sign-in. On a first visit it reloads once after taking control; hosts that support response-header configuration should set the same header directly as well.
+AuraLearn uses Google popup sign-in on desktop, including GitHub Pages, and redirect sign-in on mobile; popup-blocked desktop sign-in falls back to redirect. The service worker adds `Cross-Origin-Opener-Policy: same-origin-allow-popups` to controlled page navigations for popup sign-in. On a first visit it reloads once after taking control; hosts that support response-header configuration should set the same header directly as well.
 
 ### Firebase code layout
 
 - `firebase-config.js` holds the Firebase Web App configuration and is loaded by `index.html`.
 - `firebase.js` initializes the Firebase app, Auth, and Firestore once; Auth uses Firebase's default browser persistence.
-- `auth/auth-service.js` handles Google sign-in and auth-state changes; `auth/data-service.js` contains per-UID Firestore operations.
+- `auth/auth-service.js` handles Google sign-in and reports Firebase auth-state changes immediately; `auth/data-service.js` contains per-UID Firestore operations.
 - `auth/auth-bootstrap.js` keeps the private app gated until sign-in and data loading succeed.
 - `index.html` shows the public landing page before sign-in; the private app script stays unloaded until authentication and account-data loading succeed. The signed-in app header then shows the Google profile.
 - `firestore.rules` and `firestore.indexes.json` define backend authorization and query indexes.

@@ -197,6 +197,11 @@
     if (retryButton) retryButton.hidden = true;
     setStatus("Loading your private learning data…", false, true);
     try {
+      await dataApi.ensureUserRecord(user.uid, {
+        email: user.email || "",
+        displayName: user.displayName || "",
+        photoURL: user.photoURL || ""
+      });
       const initialState = await dataApi.loadAppState(user.uid, user);
       const hasCloudData = initialState.__hasCloudData === true;
       delete initialState.__hasCloudData;
