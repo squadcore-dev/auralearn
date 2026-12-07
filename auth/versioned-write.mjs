@@ -48,7 +48,7 @@ async function sameRevision(data, expected) {
 
 function createSyncConflictError() {
   const error = new Error(
-    "Cloud learning data changed on another device. Reload the latest data before saving again."
+    "Cloud learning data changed since this page was loaded. Reload the latest data before saving again."
   );
   error.code = "sync/conflict";
   return error;

@@ -382,6 +382,7 @@ let localEditGeneration = 0;
 let savedEditGeneration = 0;
 let realtimeDrainScheduled = false;
 let cloudWritesBlocked = false;
+let cloudConflictPending = false;
 
 function setCloudSyncStatus(message, failed = false, allowRetry = failed) {
   const status = document.getElementById("cloudSyncStatus");
@@ -389,18 +390,23 @@ function setCloudSyncStatus(message, failed = false, allowRetry = failed) {
   status.textContent = message;
   status.dataset.state = failed ? "error" : "ok";
   const retryButton = document.getElementById("cloudSyncRetryBtn");
-  if (retryButton) retryButton.hidden = !failed || !allowRetry;
+  if (retryButton) {
+    retryButton.hidden = !failed || !allowRetry;
+    retryButton.textContent = cloudConflictPending ? "Reload latest data" : "Retry save";
+  }
 }
 
 function showCloudSaveError(error) {
   if (error?.code === "sync/conflict") {
+    cloudConflictPending = true;
     setCloudSyncStatus(
-      `${error.message} Your local edits remain only in this tab; keep it open because reloading may discard them.`,
+      "A newer cloud version of your account is available. Reload to restore it; unsaved changes in this tab will be discarded.",
       true,
-      false
+      true
     );
     return;
   }
+  cloudConflictPending = false;
   setCloudSyncStatus(`Save failed: ${error.message}`, true);
 }
 
@@ -413,6 +419,14 @@ function queueCloudSave() {
   }
   if (cloudWritesBlocked) {
     setCloudSyncStatus("Cloud profile was deleted remotely. Sign out and recover the account before saving.", true, false);
+    return;
+  }
+  if (cloudConflictPending) {
+    setCloudSyncStatus(
+      "Reload the latest cloud data before continuing to save changes.",
+      true,
+      true
+    );
     return;
   }
   localEditGeneration += 1;
@@ -583,6 +597,13 @@ function reportRealtimeError(error, message) {
 
 window.flushCloudSave = flushCloudSave;
 document.getElementById("cloudSyncRetryBtn")?.addEventListener("click", () => {
+  if (cloudConflictPending) {
+    const confirmed = window.confirm(
+      "Reload the latest saved data from your account? Unsaved changes in this tab will be lost."
+    );
+    if (confirmed) window.location.reload();
+    return;
+  }
   void flushCloudSave().catch((error) => {
     showCloudSaveError(error);
   });
