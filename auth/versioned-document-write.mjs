@@ -5,6 +5,22 @@ function comparablePayload(payload) {
   );
 }
 
+function isPlainObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function projectToExpectedShape(actual, expected) {
+  if (!isPlainObject(expected) || !isPlainObject(actual)) return actual;
+  return Object.fromEntries(
+    Object.entries(expected).map(([key, value]) => [
+      key,
+      projectToExpectedShape(actual[key], value)
+    ])
+  );
+}
+
 function createWriteConfirmationError(ref, reason, cause) {
   const error = new Error(
     `Cloud write may have committed, but server confirmation failed for ${ref.path}. ` +
@@ -75,7 +91,7 @@ function createVersionedDocumentWriter({
     const previousPayload = comparablePayload(pending.payload);
     const storedData = snapshot.exists() ? snapshot.data() : null;
     const storedPayload = storedData
-      ? Object.fromEntries(Object.keys(previousPayload).map((key) => [key, storedData[key]]))
+      ? projectToExpectedShape(storedData, previousPayload)
       : null;
     if (!storedData || signature(storedPayload) !== signature(previousPayload)) {
       throw createWriteConfirmationError(
@@ -183,7 +199,7 @@ function createVersionedDocumentWriter({
     const comparable = comparablePayload(confirmationPayload);
     const storedData = snapshot.exists() ? snapshot.data() : null;
     const storedPayload = storedData
-      ? Object.fromEntries(Object.keys(comparable).map((key) => [key, storedData[key]]))
+      ? projectToExpectedShape(storedData, comparable)
       : null;
     if (!storedData || signature(storedPayload) !== signature(comparable)) {
       pendingConfirmations.set(`${uid}:${cacheKey}`, {
