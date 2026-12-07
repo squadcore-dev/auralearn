@@ -1,3 +1,5 @@
+import { stableStringify } from "./stable-json.mjs";
+
 function sameTimestamp(current, expected) {
   if (current === expected) return true;
   if (current == null || expected == null) return current == null && expected == null;
@@ -16,13 +18,9 @@ async function createRevisionToken(data) {
   if (!cryptoApi?.subtle || typeof TextEncoder !== "function") {
     throw new Error("Secure document revision hashing is unavailable in this browser.");
   }
-  const encoded = JSON.stringify(data, (key, value) => {
-    if (key === "createdAt" || key === "updatedAt") return undefined;
-    if (value && typeof value.toDate === "function" &&
-        typeof value.seconds === "number" && typeof value.nanoseconds === "number") {
-      return { firestoreTimestamp: [value.seconds, value.nanoseconds] };
-    }
-    return value;
+  const encoded = stableStringify(data, {
+    omitKeys: ["createdAt", "updatedAt"],
+    timestampFormat: "parts"
   });
   if (typeof encoded !== "string") {
     throw new Error("Cloud data could not be serialized for revision checking.");

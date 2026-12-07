@@ -24,6 +24,7 @@ import {
 import { createRealtimeListenerManager } from "./realtime-listeners.mjs";
 import { createVersionedDocumentWriter } from "./versioned-document-write.mjs";
 import { createRevisionToken, transactIfRevisionMatches } from "./versioned-write.mjs";
+import { stableStringify } from "./stable-json.mjs";
 
 const PAGE_SIZE = 20;
 const MAX_MESSAGES_PER_SESSION = 20;
@@ -171,10 +172,9 @@ function cleanStudent(student) {
 }
 
 function signature(value) {
-  return JSON.stringify(value, (key, item) => {
-    if (key === "createdAt" || key === "updatedAt") return undefined;
-    if (item && typeof item.toDate === "function") return item.toDate().toISOString();
-    return item;
+  return stableStringify(value, {
+    omitKeys: ["createdAt", "updatedAt"],
+    timestampFormat: "iso"
   });
 }
 
@@ -416,7 +416,7 @@ async function getProfile(uid) {
   if (snapshot.exists()) {
     const key = `profile:${uid}`;
     await rememberDocument(key, snapshot);
-    writeSignatures.set(key, signature(snapshot.data()));
+    writeSignatures.set(key, signature(profilePayloadFromCloud(uid, snapshot.data())));
   }
   return snapshot.exists() ? snapshot.data() : null;
 }
@@ -426,9 +426,8 @@ async function deleteProfile(uid) {
   await deleteIfCurrent(userDoc(uid, "profile", "main"), key);
 }
 
-async function saveProfile(uid, profile) {
-  const ref = userDoc(uid, "profile", "main");
-  const payload = {
+function createProfilePayload(uid, profile) {
+  return {
     ownerId: uid,
     activeStudentId: boundedString(profile.activeStudentId, 120),
     students: safeList(profile.students, 10).map(cleanStudent),
@@ -438,6 +437,38 @@ async function saveProfile(uid, profile) {
       "global learning context"
     )
   };
+}
+
+function profilePayloadFromCloud(uid, profile) {
+  const students = safeList(profile.students, 10).map((student) => ({
+    ...student,
+    learningProfile: {
+      ...(student.learningProfile || {}),
+      learning_history: parseStoredJson(
+        student.learningProfile?.learning_history,
+        "student learning history",
+        []
+      )
+    },
+    onboarding: parseStoredJson(student.onboarding, "student onboarding", {}),
+    weeklyPlan: parseStoredJson(student.weeklyPlan, "student weekly plan", null),
+    xpLog: parseStoredJson(student.xpLog, "student XP history", []),
+    evidenceLog: parseStoredJson(student.evidenceLog, "student evidence history", [])
+  }));
+  return createProfilePayload(uid, {
+    ...profile,
+    students,
+    globalLearningContext: parseStoredJson(
+      profile.globalLearningContext,
+      "global learning context",
+      {}
+    )
+  });
+}
+
+async function saveProfile(uid, profile) {
+  const ref = userDoc(uid, "profile", "main");
+  const payload = createProfilePayload(uid, profile);
   await setIfChanged(ref, `profile:${uid}`, payload, !knownDocuments.has(`profile:${uid}`));
 }
 
@@ -446,7 +477,7 @@ async function getSettings(uid) {
   if (snapshot.exists()) {
     const key = `settings:${uid}`;
     await rememberDocument(key, snapshot);
-    writeSignatures.set(key, signature(snapshot.data()));
+    writeSignatures.set(key, signature(createSettingsPayload(uid, snapshot.data())));
   }
   return snapshot.exists() ? snapshot.data() : null;
 }
@@ -456,9 +487,8 @@ async function deleteSettings(uid) {
   await deleteIfCurrent(userDoc(uid, "settings", "main"), key);
 }
 
-async function saveSettings(uid, settings) {
-  const ref = userDoc(uid, "settings", "main");
-  const payload = {
+function createSettingsPayload(uid, settings) {
+  return {
     ownerId: uid,
     language: boundedString(settings.language, 12, "en"),
     provider: ["demo", "openai", "gemini", "claude", "copilot", "meta"].includes(settings.provider)
@@ -471,6 +501,11 @@ async function saveSettings(uid, settings) {
       shareWorkspaceContext: settings.contextSharing?.shareWorkspaceContext !== false
     }
   };
+}
+
+async function saveSettings(uid, settings) {
+  const ref = userDoc(uid, "settings", "main");
+  const payload = createSettingsPayload(uid, settings);
   await setIfChanged(ref, `settings:${uid}`, payload, !knownDocuments.has(`settings:${uid}`));
 }
 

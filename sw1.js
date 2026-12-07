@@ -1,4 +1,4 @@
-const CACHE_NAME = "auralearn-v34-cache-v21";
+const CACHE_NAME = "auralearn-v34-cache-v22";
 const FILES = [
   "./",
   "./index.html",
@@ -16,6 +16,7 @@ const FILES = [
   "./auth/initial-save-policy.mjs",
   "./auth/data-service.js",
   "./auth/versioned-write.mjs",
+  "./auth/stable-json.mjs",
   "./auth/versioned-document-write.mjs",
   "./auth/realtime-buffer.mjs",
   "./auth/realtime-events.mjs",

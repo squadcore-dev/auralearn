@@ -11,9 +11,17 @@ The profile/settings/workspace/session/message/concept/note `setIfChanged()` pat
 
 The unconditional signed-in startup save was replaced with `auth/initial-save-policy.mjs`. Recovery now marks whether profile/settings initialization is genuinely needed; unchanged recovered accounts do not enqueue a save, while new/partial accounts and explicitly confirmed legacy imports still do. Normal user edits continue through the existing `saveState()` → `queueCloudSave()` path.
 
-**Verification update (2026-12-07):** 15/15 Node tests passed; 21/21 isolated Firestore Emulator tests passed, including anonymous access and UID-spoofed profile denial; the local quality gate passed syntax checks for 36 JavaScript/MJS files plus JSON and icon validation. A local-browser test against the isolated Auth and Firestore Emulators exercised the actual `dataService.saveAppState()` and `loadAccountForRecovery()` modules, confirmed an unchanged account does not request an initial save, made a real edit, refreshed the browser, and restored the edited state with the same Emulator Auth UID (**PASS**, from the prior verification run). This did not use Google sign-in, hosted Firebase, or a physical device. Legacy-import behavior is covered by the initial-save-policy unit test, not a browser import test.
+**Verification update (2026-12-07):** 16/16 Node tests passed; 21/21 isolated Firestore Emulator tests passed, including anonymous access and UID-spoofed profile denial; the local quality gate passed syntax checks for 38 JavaScript/MJS files plus JSON and icon validation. A local-browser test against isolated Auth and Firestore Emulators exercised the actual `dataService.saveAppState()` and `loadAccountForRecovery()` modules. With legacy-compatible map/list profile fields seeded in the Emulator, changing only language saved the setting without changing the profile revision; a subsequent profile edit saved and restored after refresh (**PASS**). This did not use Google sign-in, hosted Firebase, or a physical device. Legacy-import behavior is covered by the initial-save-policy unit test, not a browser import test.
 
 **Conflict recovery and language smoke test:** In the local `?auratest=1` browser fixture, invoked the production conflict handler and confirmed the error shows **Reload latest data**. Dismissing its confirmation kept the page and conflict state; accepting it reloaded the page and cleared the conflict state. After reload, the language selector reported English (`en`). This verifies the UI flow only; it is not a cloud recovery or real-account test. New/unset language preferences default to English, while an existing saved preference (including Turkish) is intentionally preserved; selecting English in the language control changes that account preference.
+
+## Preference-triggered cloud-save regression
+
+Changing language or AI settings calls `saveState()`, which queues the account save. The save path also checks the profile document. The previous baseline compared the raw Firestore profile with a cleaned write payload; older-but-supported profile fields stored as maps/lists can be parsed and re-serialized as strings, making an unchanged profile look edited. That could trigger an unnecessary guarded write to `users/{uid}/profile/main` and surface a revision conflict only after the learner changed a setting.
+
+The profile and settings revision signatures now use the same normalized payload builders as writes, including parsing legacy JSON-shaped fields. Stable JSON key ordering is used for signatures and revision fingerprints. A settings-only edit therefore does not rewrite an unchanged profile, while legitimate profile edits still pass through the Stage 1 transaction guard. The UI also reports that account data is loaded and that changes sync after edits; it does not claim a live server-health check.
+
+This regression was reproduced and verified with synthetic Auth/Firestore Emulator data in a local browser. The affected hosted account was not inspected, and the change has not been deployed.
 
 ## Executive result
 
@@ -49,7 +57,7 @@ The local changes address chat deletion, the generic assessment flow, unsafe sam
 - **Authentication and account state:** `auth/sign-in-flow.mjs` and `auth/auth-service.js` select redirect on mobile and avoid a timeout race. `auth/auth-bootstrap.js` clears private state and reloads on account changes or invalid private state. These changes have mocked tests only.
 - **Save confirmation and startup:** `auth/versioned-document-write.mjs` uses authoritative server confirmation and keeps an uncertain commit recoverable without rebasing stale edits. `auth/initial-save-policy.mjs`, `auth/auth-bootstrap.js`, and `app1.js` avoid the unchanged-account startup save while retaining new-account, partial-account, confirmed-legacy-import, and later-edit saves.
 - **Privacy and execution:** `learning-profile1.js` no longer puts the Gemini summary key in the URL. The code lab sandbox was tested for parent-storage isolation and CSP-blocked network access.
-- **Files and PWA:** Chat attachment signatures and aggregate size are validated. `firestore.rules` validates the persisted assessment fields. `sw1.js` is at cache version v21 and precaches the save-confirmation/startup-policy modules; existing authentication no-store behavior was preserved.
+- **Files and PWA:** Chat attachment signatures and aggregate size are validated. `firestore.rules` validates the persisted assessment fields. `sw1.js` is at cache version v22 and precaches the stable-signature module; existing authentication no-store behavior was preserved.
 - **Errors and localization:** English, Arabic, and French strings cover the new assessment, attachment, local-summary, and chat-busy states.
 
 ## Files changed
@@ -61,10 +69,12 @@ The local changes address chat deletion, the generic assessment flow, unsafe sam
 - `auth/sign-in-flow.mjs`
 - `auth/initial-save-policy.mjs`
 - `auth/versioned-document-write.mjs`
+- `auth/stable-json.mjs`
 - `tests/assessment-utils.test.mjs`
 - `tests/initial-save-policy.test.mjs`
 - `tests/session-message-deletion.test.mjs`
 - `tests/sign-in-flow.test.mjs`
+- `tests/stable-json.test.mjs`
 - `tests/emulator/production-save-harness.html`
 
 **Modified**
@@ -73,12 +83,14 @@ The local changes address chat deletion, the generic assessment flow, unsafe sam
 - `auth/auth-service.js`
 - `auth/auth-bootstrap.js`
 - `auth/data-service.js`
+- `auth/versioned-write.mjs`
 - `firebase.emulator.json`
 - `firestore.rules`
 - `learning-profile1.js`
 - `ui-translations1.js`
 - `sw1.js`
 - `tests/audit-tests.js`
+- `tests/versioned-write.test.mjs`
 - `tests/emulator/firestore.integration.test.mjs`
 - `tests/learning-profile.test.mjs`
 
@@ -86,7 +98,7 @@ The local changes address chat deletion, the generic assessment flow, unsafe sam
 
 Application and learning: `app1.js`, `auralearn-prompt1.js`, `auralearn-v34-engine.js`, `assessment-utils.mjs`, `gemini-interactions.mjs`, `learning-profile1.js`, `ui-translations1.js`, `index.html`, `style1.css`.
 
-Authentication, data, and deployment: `auth/auth-bootstrap.js`, `auth/auth-service.js`, `auth/data-service.js`, `auth/sign-in-flow.mjs`, `auth/recovery-flow.mjs`, `auth/initial-save-policy.mjs`, `auth/versioned-document-write.mjs`, `auth/versioned-write.mjs`, `auth/realtime-listeners.mjs`, `auth/realtime-events.mjs`, `auth/realtime-state.mjs`, `auth/realtime-buffer.mjs`, `firebase.js`, `firebase-config.js`, `firestore.rules`, `firestore.indexes.json`, `firebase.json`, `firebase.emulator.json`, `sw1.js`, `manifest1.json`, `twa-manifest.json`, `RELEASE-GUIDE.md`.
+Authentication, data, and deployment: `auth/auth-bootstrap.js`, `auth/auth-service.js`, `auth/data-service.js`, `auth/sign-in-flow.mjs`, `auth/recovery-flow.mjs`, `auth/initial-save-policy.mjs`, `auth/versioned-document-write.mjs`, `auth/versioned-write.mjs`, `auth/stable-json.mjs`, `auth/realtime-listeners.mjs`, `auth/realtime-events.mjs`, `auth/realtime-state.mjs`, `auth/realtime-buffer.mjs`, `firebase.js`, `firebase-config.js`, `firestore.rules`, `firestore.indexes.json`, `firebase.json`, `firebase.emulator.json`, `sw1.js`, `manifest1.json`, `twa-manifest.json`, `RELEASE-GUIDE.md`.
 
 Tests and prior report: `tests/audit-app.html`, `tests/audit-isolation.js`, `tests/audit-tests.html`, `tests/audit-tests.js`, `tests/assessment-utils.test.mjs`, `tests/emulator/firestore.integration.test.mjs`, `tests/emulator/production-save-harness.html`, `tests/gemini-interactions.test.mjs`, `tests/initial-save-policy.test.mjs`, `tests/learning-profile-regression.test.mjs`, `tests/learning-profile.test.mjs`, `tests/session-message-deletion.test.mjs`, `tests/sign-in-flow.test.mjs`, and the baseline audit report linked above.
 

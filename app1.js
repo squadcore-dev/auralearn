@@ -3577,6 +3577,9 @@ window.auralearnRealtimeReady = realtimeStateReady.then((realtimeState) => {
 
 initLanguages();
 renderAll();
+if (!TEST_MODE && getCurrentAuthUid() && window.AURALEARN_INITIAL_CLOUD_DATA === true) {
+  setCloudSyncStatus("Account data loaded. Changes sync after edits.", false, false);
+}
 initialSavePolicyReady.then(({ shouldSaveInitialAppState }) => {
   const shouldSave = shouldSaveInitialAppState({
     testMode: TEST_MODE,
