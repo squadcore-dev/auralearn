@@ -7,21 +7,11 @@ import {
   signOut as firebaseSignOut
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import { auth } from "../firebase.js";
-import { prefersRedirectSignIn } from "./sign-in-mode.mjs";
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
 async function signInWithGoogle() {
-  if (prefersRedirectSignIn(navigator.userAgent)) {
-    try {
-      await signInWithRedirect(auth, googleProvider);
-      return;
-    } catch (error) {
-      console.error("AuraLearn Google redirect sign-in failed:", error);
-      throw error;
-    }
-  }
   try {
     let timeoutId;
     const popupTimeout = new Promise((_, reject) => {
