@@ -68,6 +68,7 @@ const realtimeStateReady = Promise.all([
   realtimeChangeBuffer = bufferModule.createRealtimeChangeBuffer();
   return stateModule;
 });
+const initialSavePolicyReady = import("./auth/initial-save-policy.mjs");
 
 function getCurrentAuthUid() {
   return window.auralearnAuth?.uid || window.auralearnCurrentUser?.uid || (TEST_MODE ? "test-user" : "");
@@ -3555,4 +3556,21 @@ window.auralearnRealtimeReady = realtimeStateReady.then((realtimeState) => {
 
 initLanguages();
 renderAll();
-if (!TEST_MODE && getCurrentAuthUid()) queueCloudSave();
+initialSavePolicyReady.then(({ shouldSaveInitialAppState }) => {
+  const shouldSave = shouldSaveInitialAppState({
+    testMode: TEST_MODE,
+    uid: getCurrentAuthUid(),
+    cloudDataPresent: window.AURALEARN_INITIAL_CLOUD_DATA === true,
+    cloudInitializationRequired: window.AURALEARN_INITIAL_SAVE_REQUIRED === true,
+    legacyImportConfirmed: window.AURALEARN_IMPORT_LEGACY === true
+  });
+  delete window.AURALEARN_INITIAL_SAVE_REQUIRED;
+  if (shouldSave) queueCloudSave();
+}).catch((error) => {
+  console.error("AuraLearn initial cloud-save policy could not load:", error);
+  setCloudSyncStatus(
+    `Initial account synchronization could not start: ${error.message}`,
+    true,
+    false
+  );
+});

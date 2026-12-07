@@ -3,11 +3,21 @@
 **Date:** 2026-12-07  
 **Baseline:** [`AURALEARN_V3.4_FULL_AUDIT_REPORT.md`](./AURALEARN_V3.4_FULL_AUDIT_REPORT.md) is the pre-repair audit. This report updates the status of its findings.
 
+## Critical save-confirmation regression update
+
+The reported `Cloud write completed but its saved revision could not be confirmed` failure was traced to the post-transaction `getDoc(ref)` read in `auth/data-service.js`. That read could return a cache-backed missing snapshot after the transaction had committed. The old failure path also removed the revision baseline, which could make later saves fail repeatedly.
+
+The profile/settings/workspace/session/message/concept/note `setIfChanged()` path and the guarded `updateIfCurrent()` path now share `auth/versioned-document-write.mjs`. It runs the existing revision-checked transaction, confirms the exact document from Firestore using `getDocFromServer()`, and refreshes the revision cache only after the server payload and revision are verified. If confirmation is unavailable or mismatched, the helper reports `sync/write-committed-unconfirmed`, retains the previous baseline and attempted payload in memory, and reconciles that payload from the server before another transaction. It does not retry with a newly observed revision or bypass Stage 1 conflict checks. Safe development diagnostics contain only the document path, outcome, snapshot existence/cache metadata, and error code.
+
+The unconditional signed-in startup save was replaced with `auth/initial-save-policy.mjs`. Recovery now marks whether profile/settings initialization is genuinely needed; unchanged recovered accounts do not enqueue a save, while new/partial accounts and explicitly confirmed legacy imports still do. Normal user edits continue through the existing `saveState()` → `queueCloudSave()` path.
+
+**Verification update (2026-12-07):** 15/15 Node tests passed; 21/21 isolated Firestore Emulator tests passed, including anonymous access and UID-spoofed profile denial; the local quality gate passed syntax checks for 36 JavaScript/MJS files plus JSON and icon validation. A local-browser test against the isolated Auth and Firestore Emulators exercised the actual `dataService.saveAppState()` and `loadAccountForRecovery()` modules, confirmed an unchanged account does not request an initial save, made a real edit, refreshed the browser, and restored the edited state with the same Emulator Auth UID (**PASS**, from the prior verification run). This did not use Google sign-in, hosted Firebase, or a physical device. Legacy-import behavior is covered by the initial-save-policy unit test, not a browser import test.
+
 ## Executive result
 
 The local changes address chat deletion, the generic assessment flow, unsafe same-origin code execution, the mobile sign-in decision, the Gemini summary key URL, and attachment limits. The browser-isolated regressions and Node tests pass.
 
-**This is not a production or controlled-student-testing approval.** A deterministic verifier for independent learning evidence does not exist. To avoid false mastery, new model proposals are now treated as assisted evidence; this prevents new mastery/XP awards until a trustworthy app-side verifier is implemented. Firebase rules, account isolation, persistence, real-device sign-in, and live providers also remain unverified.
+**This is not a production or controlled-student-testing approval.** A deterministic verifier for independent learning evidence does not exist. To avoid false mastery, new model proposals are now treated as assisted evidence; this prevents new mastery/XP awards until a trustworthy app-side verifier is implemented. Hosted Firebase rules, Google sign-in, real-device persistence, and live providers remain unverified; local Emulator ownership isolation did pass.
 
 ## Findings and disposition
 
@@ -35,8 +45,9 @@ The local changes address chat deletion, the generic assessment flow, unsafe sam
 - **Assessment:** `assessment-utils.mjs` validates the source-grounded multiple-choice item and scores the selected option. The app persists the active item, handles interrupted/completed attempts, asks for the selected response language, and explicitly avoids treating the result as mastery.
 - **Learning integrity:** `app1.js` makes the provider’s independence claim advisory. The V3.4 engine’s diagnosis, scheduling, profile, planner, and mastery transition rules were retained; no engine simplification was made. Because no application-owned independence verifier exists, new independent evidence and related mastery rewards remain unavailable.
 - **Authentication and account state:** `auth/sign-in-flow.mjs` and `auth/auth-service.js` select redirect on mobile and avoid a timeout race. `auth/auth-bootstrap.js` clears private state and reloads on account changes or invalid private state. These changes have mocked tests only.
+- **Save confirmation and startup:** `auth/versioned-document-write.mjs` uses authoritative server confirmation and keeps an uncertain commit recoverable without rebasing stale edits. `auth/initial-save-policy.mjs`, `auth/auth-bootstrap.js`, and `app1.js` avoid the unchanged-account startup save while retaining new-account, partial-account, confirmed-legacy-import, and later-edit saves.
 - **Privacy and execution:** `learning-profile1.js` no longer puts the Gemini summary key in the URL. The code lab sandbox was tested for parent-storage isolation and CSP-blocked network access.
-- **Files and PWA:** Chat attachment signatures and aggregate size are validated. `firestore.rules` validates the persisted assessment fields. `sw1.js` is at cache version v20 and precaches the new modules; existing authentication no-store behavior was preserved.
+- **Files and PWA:** Chat attachment signatures and aggregate size are validated. `firestore.rules` validates the persisted assessment fields. `sw1.js` is at cache version v21 and precaches the save-confirmation/startup-policy modules; existing authentication no-store behavior was preserved.
 - **Errors and localization:** English, Arabic, and French strings cover the new assessment, attachment, local-summary, and chat-busy states.
 
 ## Files changed
@@ -46,9 +57,13 @@ The local changes address chat deletion, the generic assessment flow, unsafe sam
 - `assessment-utils.mjs`
 - `session-message-deletion.mjs`
 - `auth/sign-in-flow.mjs`
+- `auth/initial-save-policy.mjs`
+- `auth/versioned-document-write.mjs`
 - `tests/assessment-utils.test.mjs`
+- `tests/initial-save-policy.test.mjs`
 - `tests/session-message-deletion.test.mjs`
 - `tests/sign-in-flow.test.mjs`
+- `tests/emulator/production-save-harness.html`
 
 **Modified**
 
@@ -56,20 +71,22 @@ The local changes address chat deletion, the generic assessment flow, unsafe sam
 - `auth/auth-service.js`
 - `auth/auth-bootstrap.js`
 - `auth/data-service.js`
+- `firebase.emulator.json`
 - `firestore.rules`
 - `learning-profile1.js`
 - `ui-translations1.js`
 - `sw1.js`
 - `tests/audit-tests.js`
+- `tests/emulator/firestore.integration.test.mjs`
 - `tests/learning-profile.test.mjs`
 
 ## Files inspected
 
 Application and learning: `app1.js`, `auralearn-prompt1.js`, `auralearn-v34-engine.js`, `assessment-utils.mjs`, `gemini-interactions.mjs`, `learning-profile1.js`, `ui-translations1.js`, `index.html`, `style1.css`.
 
-Authentication, data, and deployment: `auth/auth-bootstrap.js`, `auth/auth-service.js`, `auth/data-service.js`, `auth/sign-in-flow.mjs`, `firebase.js`, `firebase-config.js`, `firestore.rules`, `firestore.indexes.json`, `firebase.json`, `sw1.js`, `manifest1.json`, `twa-manifest.json`, `RELEASE-GUIDE.md`.
+Authentication, data, and deployment: `auth/auth-bootstrap.js`, `auth/auth-service.js`, `auth/data-service.js`, `auth/sign-in-flow.mjs`, `auth/recovery-flow.mjs`, `auth/initial-save-policy.mjs`, `auth/versioned-document-write.mjs`, `auth/versioned-write.mjs`, `auth/realtime-listeners.mjs`, `auth/realtime-events.mjs`, `auth/realtime-state.mjs`, `auth/realtime-buffer.mjs`, `firebase.js`, `firebase-config.js`, `firestore.rules`, `firestore.indexes.json`, `firebase.json`, `firebase.emulator.json`, `sw1.js`, `manifest1.json`, `twa-manifest.json`, `RELEASE-GUIDE.md`.
 
-Tests and prior report: `tests/audit-app.html`, `tests/audit-isolation.js`, `tests/audit-tests.html`, `tests/audit-tests.js`, `tests/assessment-utils.test.mjs`, `tests/gemini-interactions.test.mjs`, `tests/learning-profile-regression.test.mjs`, `tests/learning-profile.test.mjs`, `tests/session-message-deletion.test.mjs`, `tests/sign-in-flow.test.mjs`, and the baseline audit report linked above.
+Tests and prior report: `tests/audit-app.html`, `tests/audit-isolation.js`, `tests/audit-tests.html`, `tests/audit-tests.js`, `tests/assessment-utils.test.mjs`, `tests/emulator/firestore.integration.test.mjs`, `tests/emulator/production-save-harness.html`, `tests/gemini-interactions.test.mjs`, `tests/initial-save-policy.test.mjs`, `tests/learning-profile-regression.test.mjs`, `tests/learning-profile.test.mjs`, `tests/session-message-deletion.test.mjs`, `tests/sign-in-flow.test.mjs`, and the baseline audit report linked above.
 
 The nine PNG assets were inventoried; manifest icon paths and service-worker asset references were checked for existence, not pixel-content audited. An unexplained root file named `=0` was identified but not modified.
 
@@ -77,9 +94,9 @@ The nine PNG assets were inventoried; manifest icon paths and service-worker ass
 
 - Browser-stored BYOK credentials remain accessible to scripts/extensions with access to the application origin. Do not enter privileged or organization-wide keys. A backend proxy with authentication, input validation, rate limiting, and secret management is not included.
 - Firebase web configuration is public client configuration, not a service-account key. No service-account credential was found.
-- Firestore rules were statically reviewed and updated, but were **not compiled, deployed, or emulator-tested**. Deploy the updated rules before relying on assessment persistence.
+- Firestore rules compiled in the local Emulator and synthetic UID tests confirmed own-profile access and cross-UID read/update denial. Broader rule/assessment scenarios and hosted deployment remain unverified; deploy rules only after review and approval.
 - No migration for existing student data was identified; older records receive defaults in the app. No production data was accessed or changed.
-- No `package.json` or configured lint/build scripts were present. The Firebase CLI was unavailable.
+- No configured lint/type-check/build script was used. The Firebase CLI and Emulator were installed only under `tests/emulator` for isolated test runs; no production Firebase access or deployment occurred.
 - No changes were committed.
 
 ## Verdict

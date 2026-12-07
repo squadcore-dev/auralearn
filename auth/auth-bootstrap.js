@@ -137,6 +137,8 @@
     hidePrivateApp();
     if (loadedAuthUid) requiresAppReload = true;
     delete window.AURALEARN_INITIAL_STATE;
+    delete window.AURALEARN_INITIAL_CLOUD_DATA;
+    delete window.AURALEARN_INITIAL_SAVE_REQUIRED;
     delete window.AURALEARN_IMPORT_LEGACY;
     delete window.auralearnAuth;
     delete window.auralearnData;
@@ -264,8 +266,12 @@
     try {
       const initialState = await recoveryApi.loadAccountForRecovery(user.uid, user, dataApi);
       const hasCloudData = initialState.__hasCloudData === true;
+      const needsCloudInitialization = initialState.__needsCloudInitialization === true;
       delete initialState.__hasCloudData;
+      delete initialState.__needsCloudInitialization;
       window.AURALEARN_INITIAL_STATE = initialState;
+      window.AURALEARN_INITIAL_CLOUD_DATA = hasCloudData;
+      window.AURALEARN_INITIAL_SAVE_REQUIRED = !hasCloudData || needsCloudInitialization;
       if (!hasCloudData) {
         const legacyKey = "auralearn_v34_state";
         const migratedUidKey = "auralearn_v34_legacy_owner_uid";
@@ -282,6 +288,7 @@
               throw new Error("The old local learning data is not a valid AuraLearn record.");
             }
             window.AURALEARN_IMPORT_LEGACY = true;
+            window.AURALEARN_INITIAL_SAVE_REQUIRED = true;
             window.AURALEARN_INITIAL_STATE = legacyState;
           } catch (error) {
             setStatus(`The old local data could not be imported: ${error.message}`, true);

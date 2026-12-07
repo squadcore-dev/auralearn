@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -21,6 +22,7 @@ import {
   realtimeWriteSignature
 } from "./realtime-events.mjs";
 import { createRealtimeListenerManager } from "./realtime-listeners.mjs";
+import { createVersionedDocumentWriter } from "./versioned-document-write.mjs";
 import { createRevisionToken, transactIfRevisionMatches } from "./versioned-write.mjs";
 
 const PAGE_SIZE = 20;
@@ -176,41 +178,44 @@ function signature(value) {
   });
 }
 
+const versionedDocumentWriter = createVersionedDocumentWriter({
+  db,
+  runTransaction,
+  getDocFromServer,
+  transactIfRevisionMatches,
+  createRevisionToken,
+  signature
+});
+
+const revisionCache = {
+  documentRevisions,
+  knownDocuments,
+  writeSignatures
+};
+
 async function setIfChanged(ref, cacheKey, payload, isNew) {
   const nextSignature = signature(payload);
   if (writeSignatures.get(cacheKey) === nextSignature) return;
   if (!isNew && !documentRevisions.has(cacheKey)) {
     throw new Error("Cloud data revision is unavailable. Reload the latest data before saving.");
   }
-  await transactIfRevisionMatches({
-    db,
+  await versionedDocumentWriter.commit({
+    uid: cacheKey.split(":")[1],
     ref,
-    runTransaction,
+    cacheKey,
     operation: "set",
     expectMissing: isNew,
     expectedRevision: documentRevisions.get(cacheKey) ?? null,
     merge: true,
+    confirmationPayload: payload,
+    signatureAfterWrite: nextSignature,
+    cache: revisionCache,
     payload: (snapshot) => ({
       ...payload,
       ...(!snapshot.exists() ? { createdAt: serverTimestamp() } : {}),
       updatedAt: serverTimestamp()
     })
   });
-  let savedSnapshot;
-  try {
-    savedSnapshot = await getDoc(ref);
-  } catch (error) {
-    documentRevisions.delete(cacheKey);
-    knownDocuments.add(cacheKey);
-    throw error;
-  }
-  if (!savedSnapshot.exists()) {
-    documentRevisions.delete(cacheKey);
-    knownDocuments.add(cacheKey);
-    throw new Error("Cloud write completed but its saved revision could not be confirmed.");
-  }
-  await rememberDocument(cacheKey, savedSnapshot, true);
-  writeSignatures.set(cacheKey, nextSignature);
 }
 
 async function rememberDocument(cacheKey, snapshot, refresh = false) {
@@ -346,21 +351,17 @@ async function getRevisionForWrite(ref, cacheKey) {
 async function updateIfCurrent(ref, cacheKey, patch) {
   const expectedRevision = await getRevisionForWrite(ref, cacheKey);
   if (!knownDocuments.has(cacheKey)) throw new Error("Cloud document was not found.");
-  await transactIfRevisionMatches({
-    db,
+  await versionedDocumentWriter.commit({
+    uid: cacheKey.split(":")[1],
     ref,
-    runTransaction,
+    cacheKey,
     operation: "update",
     expectedRevision,
+    confirmationPayload: patch,
+    signatureAfterWrite: null,
+    cache: revisionCache,
     payload: { ...patch, updatedAt: serverTimestamp() }
   });
-  const savedSnapshot = await getDoc(ref);
-  if (!savedSnapshot.exists()) {
-    documentRevisions.delete(cacheKey);
-    knownDocuments.delete(cacheKey);
-    throw new Error("Cloud update completed but its saved revision could not be confirmed.");
-  }
-  await rememberDocument(cacheKey, savedSnapshot, true);
   writeSignatures.delete(cacheKey);
 }
 
@@ -977,6 +978,7 @@ async function loadAppState(uid, authUser = {}) {
     subjects: activeStudent?.subjects || []
   };
   state.__hasCloudData = Boolean(profile || settings || workspaces.length);
+  state.__needsCloudInitialization = !profile || !settings;
   return state;
 }
 

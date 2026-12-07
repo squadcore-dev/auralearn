@@ -156,11 +156,12 @@ No index or rules deployment was run. Emulator tests use a `demo-` project ID an
 
 | Test | Result | Notes |
 |---|---|---|
-| Node test suite | **PASS — 14 tests, 14 passed, 0 failed** | `node --test tests/*.test.mjs`; includes 6 focused realtime-state/buffer regressions and existing learning, recovery, assessment, Gemini, sign-in, deletion, and revision tests. |
-| Firestore Emulator integration suite | **PASS — 14 tests, 14 passed, 0 failed** | Firebase SDK 11.10.0, rules-unit-testing 4.0.1, Firestore Emulator 1.22.0; isolated `demo-auralearn-stage1`, local `127.0.0.1:8080`. Eleven Stage 1 transaction/rules tests and three Stage 2 listener tests. |
-| JavaScript/MJS syntax | **PASS — 9 changed JavaScript/MJS files** | `node --check`; Emulator package manifests also parsed successfully. |
+| Node test suite | **PASS — 15 tests, 15 passed, 0 failed** | Ten top-level `tests/*.test.mjs` files; includes realtime-state/buffer regressions and learning, recovery, assessment, Gemini, sign-in, deletion, and revision tests. |
+| Firestore Emulator integration suite | **PASS — 21 tests, 21 passed, 0 failed** | Firebase SDK 11.10.0, rules-unit-testing 4.0.1, Firestore Emulator 1.22.0; isolated `demo-auralearn-stage1`, local `127.0.0.1:8080`. Covers Stage 1 transaction/revision cases, Stage 2 listeners, post-write confirmation, and anonymous/UID-spoof rules denial. |
+| JavaScript/MJS syntax | **PASS — 36 workspace JavaScript/MJS files** | Verified by the local quality gate; Emulator package manifests also parsed successfully. |
 | Browser isolated regression suite | **PASS — 81 results** | Rerun locally after Stage 2. Forty isolated checks ran twice plus the repeat-run assertion; Firebase and provider traffic remained blocked. |
 | Browser app startup | **PASS — isolated test fixture** | `tests/audit-tests.html`; app script and realtime modules loaded in test mode. This is not a normal Firebase-authenticated startup. |
+| Local automated quality gate | **PASS** | `tests/run-local-quality-gate.ps1` runs Node and Emulator suites, JavaScript/MJS syntax checks, JSON parsing, and manifest icon checks; it exits nonzero on any failed command/check. It does not certify external services or devices. |
 | npm audit for temporary Emulator test dependencies | **20 advisories reported (14 moderate, 6 high)** | Test-only dependencies; no production dependency manifest was changed. `superstatic@10` also reports Node 20/22/24 support while the environment has Node 26.11.1. |
 | Live Firebase recovery and index behavior | **NOT TESTED** | No hosted Firebase project was accessed; indexes/rules were not deployed. |
 | Genuine two-device same-UID recovery and sync | **NOT TESTED** | No independent devices/browser profiles used. |
@@ -180,7 +181,7 @@ No index or rules deployment was run. Emulator tests use a `demo-` project ID an
 
 ## Remaining work and limitations
 
-1. Stages 1 and 2 passed their isolated Emulator suites. Do not treat this as hosted-project or two-device verification.
+1. Stages 1 and 2 passed their isolated Emulator suites. Follow-up rules coverage now includes anonymous access and UID-spoofed profile operations; current Emulator total is 21/21. Do not treat this as hosted-project or two-device verification.
 2. Decide whether server-side revision enforcement is required for old cached clients. That requires a backward-compatible rules/schema rollout and migration plan; do not deploy without approval and Emulator tests.
 3. Implement Stage 3 durable UID-scoped offline operations only after operations are idempotent and safe to replay; test app restart, long offline periods, and partial writes.
 4. Implement Stage 4 conflict reconciliation/merging that preserves mastery evidence, unique XP rewards, assessment history, and deletion intent. A rejected stale write must not be blindly retried with a newer revision.
