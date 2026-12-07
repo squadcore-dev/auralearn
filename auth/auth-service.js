@@ -7,39 +7,24 @@ import {
   signOut as firebaseSignOut
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import { auth } from "../firebase.js";
+import { shouldUseGoogleRedirect, signInWithPreferredMethod } from "./sign-in-flow.mjs";
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
 async function signInWithGoogle() {
   try {
-    let timeoutId;
-    const popupTimeout = new Promise((_, reject) => {
-      timeoutId = window.setTimeout(() => {
-        const error = new Error("Google sign-in did not respond.");
-        error.code = "auth/popup-timeout";
-        reject(error);
-      }, 30000);
+    await signInWithPreferredMethod({
+      preferRedirect: shouldUseGoogleRedirect({
+        userAgent: navigator.userAgent,
+        mobilePlatform: navigator.userAgentData?.mobile,
+        platform: navigator.platform,
+        maxTouchPoints: navigator.maxTouchPoints
+      }),
+      popupSignIn: () => signInWithPopup(auth, googleProvider),
+      redirectSignIn: () => signInWithRedirect(auth, googleProvider)
     });
-
-    try {
-      await Promise.race([
-        signInWithPopup(auth, googleProvider),
-        popupTimeout
-      ]);
-    } finally {
-      window.clearTimeout(timeoutId);
-    }
   } catch (error) {
-    if (error.code === "auth/popup-blocked" || error.code === "auth/popup-timeout") {
-      try {
-        await signInWithRedirect(auth, googleProvider);
-        return;
-      } catch (redirectError) {
-        console.error("AuraLearn Google redirect fallback failed:", redirectError);
-        throw redirectError;
-      }
-    }
     console.error("AuraLearn Google popup sign-in failed:", error);
     throw error;
   }

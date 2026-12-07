@@ -108,6 +108,31 @@ async function runBatch(app, batchId) {
   await test("Chat attachment state is initialized", () =>
     app.eval("typeof chatAttachments !== 'undefined'")
   );
+  await test("Simple greetings are recognized without routing to a topic", () => app.eval(`
+    ["hi", "hello", "hey", "hy", "مرحبا", "أهلاً"].every(isSimpleGreeting) &&
+    !isSimpleGreeting("hello, teach me pointer arithmetic")
+  `));
+  await test("A greeting replies briefly without changing the learner's subject", async () => app.eval(`
+    (async () => {
+      const activeSubjectId = state.activeSubjectId;
+      const subjectIds = state.subjects.map((subject) => subject.id).join(",");
+      const subject = getActiveSubject();
+      const messageCount = subject.messages.length;
+      const input = document.getElementById("userPromptInput");
+      input.value = "hello";
+      document.getElementById("chatForm").dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true })
+      );
+      for (let attempt = 0; attempt < 50 && subject.messages.length < messageCount + 2; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const reply = subject.messages[subject.messages.length - 1];
+      return subject.messages.length === messageCount + 2 &&
+        reply.text === "Hi! What would you like to learn or ask about today?" &&
+        state.activeSubjectId === activeSubjectId &&
+        state.subjects.map((item) => item.id).join(",") === subjectIds;
+    })()
+  `));
   await test("Course cards expose session and course actions", () => app.eval(`
     (() => {
       const menu = document.querySelector("[data-course-menu]");
@@ -162,6 +187,201 @@ async function runBatch(app, batchId) {
       return profileCloses && settingsCloses;
     })()
   `));
+  await test("Clearing a chat waits for the isolated local clear and resets session counters", async () =>
+    app.eval(`
+      (async () => {
+        const subject = getActiveSubject();
+        const session = subject.sessions.find((item) => item.id === subject.activeSessionId);
+        const original = {
+          confirm: window.confirm,
+          messages: subject.messages,
+          lastSummarizedMessageCount: subject.lastSummarizedMessageCount,
+          sessionMessages: session.messages,
+          messageCount: session.messageCount,
+          loadedMessagesLength: session.loadedMessagesLength,
+          persistedMessagesLength: session.persistedMessagesLength
+        };
+        try {
+          window.confirm = () => true;
+          subject.messages = [{ role: "user", text: "fictional clear-chat fixture" }];
+          subject.lastSummarizedMessageCount = 1;
+          session.messages = subject.messages.slice();
+          session.messageCount = 1;
+          session.loadedMessagesLength = 1;
+          session.persistedMessagesLength = 1;
+          await document.getElementById("deleteChatBtn").onclick();
+          return subject.messages.length === 0 &&
+            session.messages.length === 0 &&
+            session.messageCount === 0 &&
+            session.loadedMessagesLength === 0 &&
+            session.persistedMessagesLength === 0 &&
+            __AURALEARN_AUDIT_ISOLATION__.networkAttempts.length === 0;
+        } finally {
+          window.confirm = original.confirm;
+          subject.messages = original.messages;
+          subject.lastSummarizedMessageCount = original.lastSummarizedMessageCount;
+          session.messages = original.sessionMessages;
+          session.messageCount = original.messageCount;
+          session.loadedMessagesLength = original.loadedMessagesLength;
+          session.persistedMessagesLength = original.persistedMessagesLength;
+          saveState();
+          renderAll();
+        }
+      })()
+    `)
+  );
+  await test("Assessment generation is source-grounded, validated, and does not award mastery", async () =>
+    app.eval(`
+      (async () => {
+        const subject = getActiveSubject();
+        const original = {
+          provider: state.provider,
+          contextSharing: state.contextSharing,
+          notes: subject.notes,
+          assessment: JSON.parse(JSON.stringify(getActiveAssessment(subject))),
+          evidenceLog: state.evidenceLog,
+          xp: state.xp,
+          xpLog: state.xpLog,
+          callAI
+        };
+        const source = "Mitochondria convert glucose energy into ATP during cellular respiration.";
+        const item = {
+          type: "multiple_choice",
+          topic: "cellular respiration",
+          question: "Which statement appears verbatim in the course material?",
+          options: [
+            { id: "A", text: source },
+            { id: "B", text: "Chloroplasts convert ATP into glucose during photosynthesis." },
+            { id: "C", text: "Ribosomes convert glucose into oxygen during respiration." },
+            { id: "D", text: "The nucleus converts sunlight into cellular energy." }
+          ],
+          correctOptionId: "A",
+          sourceQuote: source
+        };
+        let captured = null;
+        try {
+          state.provider = "gemini";
+          state.contextSharing = { shareLearnerProfile: false, shareWorkspaceContext: true };
+          subject.notes = [{ title: "Cellular respiration", content: source, authoritative: true }];
+          subject.assessment = { status: "idle", type: "formative", history: [], currentItem: null };
+          state.evidenceLog = [];
+          state.xp = 13;
+          state.xpLog = [];
+          callAI = async (prompt, attachments, options) => {
+            captured = { prompt, attachments, options };
+            return JSON.stringify(item);
+          };
+          await document.getElementById("generateQuizBtn").onclick();
+          const generated = getActiveAssessment(subject);
+          const saved = JSON.parse(appStorage.getItem(STORAGE_KEY));
+          const savedAssessment = saved.students[0].subjects[0].assessment;
+          const sourcePayload = JSON.parse(captured.prompt);
+          const correctButton = Array.from(document.querySelectorAll("#quizContainer .quiz-opt"))
+            .find((button) => button.textContent.startsWith("A."));
+          if (correctButton) correctButton.click();
+          for (let attempt = 0; attempt < 50 && generated.status !== "completed"; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          return generated.status === "completed" &&
+            generated.lastResult === "correct" &&
+            generated.history[0].correct === true &&
+            captured.options.taskType === "assess" &&
+            captured.options.isolatedContext === true &&
+            captured.attachments.length === 0 &&
+            sourcePayload.courseSourceMaterial.includes(source) &&
+            savedAssessment.currentItem.question === item.question &&
+            state.evidenceLog.length === 0 &&
+            state.xp === 13;
+        } finally {
+          callAI = original.callAI;
+          state.provider = original.provider;
+          state.contextSharing = original.contextSharing;
+          subject.notes = original.notes;
+          subject.assessment = original.assessment;
+          state.evidenceLog = original.evidenceLog;
+          state.xp = original.xp;
+          state.xpLog = original.xpLog;
+          saveState();
+          renderAll();
+        }
+      })()
+    `)
+  );
+  await test("Malformed assessment output is rejected without creating a result", async () =>
+    app.eval(`
+      (async () => {
+        const subject = getActiveSubject();
+        const original = {
+          provider: state.provider,
+          contextSharing: state.contextSharing,
+          notes: subject.notes,
+          assessment: subject.assessment,
+          callAI
+        };
+        try {
+          state.provider = "gemini";
+          state.contextSharing = { shareLearnerProfile: false, shareWorkspaceContext: true };
+          subject.notes = [{
+            title: "Reference",
+            content: "A sufficiently long trusted source sentence for testing assessment validation.",
+            authoritative: true
+          }];
+          subject.assessment = { status: "idle", type: "formative", history: [], currentItem: null };
+          callAI = async () => "{malformed";
+          await document.getElementById("generateQuizBtn").onclick();
+          return subject.assessment.status === "idle" &&
+            subject.assessment.history.length === 0 &&
+            document.getElementById("quizContainer").children.length === 0 &&
+            document.getElementById("assessmentStatus").textContent.includes("invalid JSON");
+        } finally {
+          callAI = original.callAI;
+          state.provider = original.provider;
+          state.contextSharing = original.contextSharing;
+          subject.notes = original.notes;
+          subject.assessment = original.assessment;
+          saveState();
+          renderAll();
+        }
+      })()
+    `)
+  );
+  await test("JavaScript lab runs in an opaque sandbox without parent storage access", async () =>
+    app.eval(`
+      (async () => {
+        const editor = document.getElementById("codeEditorArea");
+        const language = document.getElementById("codeLangSelect");
+        const output = document.getElementById("codeOutputBox");
+        const original = { code: editor.value, language: language.value };
+        try {
+          language.value = "javascript";
+          editor.value = 'try { parent.localStorage.getItem("probe"); console.log("parent-accessible"); } catch (error) { console.log("parent-blocked"); } return fetch("https://example.invalid/").then(() => console.log("network-allowed")).catch(() => console.log("network-blocked"));';
+          await document.getElementById("runCodeLabBtn").onclick();
+          return output.textContent.includes("parent-blocked") &&
+            output.textContent.includes("network-blocked") &&
+            !document.querySelector('iframe[sandbox="allow-scripts"]');
+        } finally {
+          editor.value = original.code;
+          language.value = original.language;
+        }
+      })()
+    `)
+  );
+  await test("Attachment validation checks file signatures before parsing", async () =>
+    app.eval(`
+      (async () => {
+        const validPdf = new File(["%PDF-1.7"], "lesson.pdf", { type: "application/pdf" });
+        const renamedExecutable = new File(["MZ-content"], "lesson.pdf", { type: "application/pdf" });
+        await validateFileSignature(validPdf, "pdf");
+        try {
+          await validateFileSignature(renamedExecutable, "pdf");
+          return false;
+        } catch (error) {
+          return error.message.includes("do not match") &&
+            __AURALEARN_AUDIT_ISOLATION__.networkAttempts.length === 0;
+        }
+      })()
+    `)
+  );
   await test("Progress marker parser rejects malformed JSON", () =>
     app.extractProgressProposal("<AURA_PROGRESS>{bad}</AURA_PROGRESS>").invalid
   );
@@ -189,10 +409,16 @@ async function runBatch(app, batchId) {
       return first && !duplicate;
     })()
   `));
-  await test("Distinct independent evidence is required for mastery", () => app.eval(`
+  await test("Model independence flags cannot grant mastery or XP", () => app.eval(`
     (() => {
       const subj = getActiveSubject();
-      state.evidenceLog = [];
+      const originalXp = state.xp;
+      state.evidenceLog = [{
+        subjectId: subj.id,
+        concept: "audit mastery",
+        independent: true,
+        signature: "legacy unverified model assertion"
+      }];
       subj.concepts = subj.concepts.filter((c) => c.name !== "audit mastery");
       const first = applyProgressProposal(subj, {
         concept: "audit mastery", state: "MASTERED", evidenceLevel: 3,
@@ -203,7 +429,13 @@ async function runBatch(app, batchId) {
         independentEvidence: true, evidence: "second", reason: "second", adaptiveLevel: "advanced"
       }, "audit-master-2", "I applied binary search to a new list.", null);
       const concept = subj.concepts.find((c) => c.name === "audit mastery");
-      return first && second && concept && concept.state === "MASTERED";
+      const records = state.evidenceLog.filter((item) => item.turnId?.startsWith("audit-master"));
+      return first && second && concept &&
+        concept.state === "PRACTICING" &&
+        concept.independentEvidenceCount === 0 &&
+        records.length === 2 &&
+        records.every((item) => item.independent === false) &&
+        state.xp === originalXp;
     })()
   `));
   await test("Summative attempts cannot be independent evidence", () => app.eval(`

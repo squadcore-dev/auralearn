@@ -1,23 +1,26 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
   where
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 import { auth, db } from "../firebase.js";
+import { clearOwnedSessionMessages } from "../session-message-deletion.mjs";
+import { createRevisionToken, transactIfRevisionMatches } from "./versioned-write.mjs";
 
 const PAGE_SIZE = 20;
 const MAX_MESSAGES_PER_SESSION = 20;
 const writeSignatures = new Map();
 const knownDocuments = new Set();
+const documentRevisions = new Map();
 const knownSessions = new Set();
 const knownMessages = new Set();
 const knownConcepts = new Map();
@@ -89,6 +92,12 @@ function cleanAssessment(value) {
     startedAt: boundedString(assessment.startedAt, 40),
     endedAt: boundedString(assessment.endedAt, 40),
     currentQuestion: boundedString(assessment.currentQuestion, 200),
+    currentItem: boundedJson(
+      assessment.currentItem && typeof assessment.currentItem === "object" ? assessment.currentItem : null,
+      6000,
+      "active assessment item"
+    ),
+    selectedOptionId: boundedString(assessment.selectedOptionId, 8),
     interruptedReason: boundedString(assessment.interruptedReason, 120),
     lastResult: boundedString(assessment.lastResult, 40),
     history: boundedJson(safeList(assessment.history, 100).map((item) => ({
@@ -97,6 +106,9 @@ function cleanAssessment(value) {
       status: boundedString(item?.status, 20),
       reason: boundedString(item?.reason, 120),
       answer: boundedString(item?.answer, 1000),
+      question: boundedString(item?.question, 500),
+      topic: boundedString(item?.topic, 120),
+      sourceQuote: boundedString(item?.sourceQuote, 400),
       correct: typeof item?.correct === "boolean" ? item.correct : null,
       assisted: typeof item?.assisted === "boolean" ? item.assisted : null,
       completedAt: boundedString(item?.completedAt, 40),
@@ -147,13 +159,120 @@ function signature(value) {
 async function setIfChanged(ref, cacheKey, payload, isNew) {
   const nextSignature = signature(payload);
   if (writeSignatures.get(cacheKey) === nextSignature) return;
-  await setDoc(ref, {
-    ...payload,
-    ...(isNew ? { createdAt: serverTimestamp() } : {}),
-    updatedAt: serverTimestamp()
-  }, { merge: !isNew });
+  if (!isNew && !documentRevisions.has(cacheKey)) {
+    throw new Error("Cloud data revision is unavailable. Reload the latest data before saving.");
+  }
+  await transactIfRevisionMatches({
+    db,
+    ref,
+    runTransaction,
+    operation: "set",
+    expectMissing: isNew,
+    expectedRevision: documentRevisions.get(cacheKey) ?? null,
+    merge: true,
+    payload: (snapshot) => ({
+      ...payload,
+      ...(!snapshot.exists() ? { createdAt: serverTimestamp() } : {}),
+      updatedAt: serverTimestamp()
+    })
+  });
+  let savedSnapshot;
+  try {
+    savedSnapshot = await getDoc(ref);
+  } catch (error) {
+    documentRevisions.delete(cacheKey);
+    knownDocuments.add(cacheKey);
+    throw error;
+  }
+  if (!savedSnapshot.exists()) {
+    documentRevisions.delete(cacheKey);
+    knownDocuments.add(cacheKey);
+    throw new Error("Cloud write completed but its saved revision could not be confirmed.");
+  }
+  await rememberDocument(cacheKey, savedSnapshot, true);
   writeSignatures.set(cacheKey, nextSignature);
+}
+
+async function rememberDocument(cacheKey, snapshot, refresh = false) {
+  if (!snapshot.exists()) {
+    knownDocuments.delete(cacheKey);
+    documentRevisions.delete(cacheKey);
+    return;
+  }
   knownDocuments.add(cacheKey);
+  if (refresh || !documentRevisions.has(cacheKey)) {
+    documentRevisions.set(cacheKey, await createRevisionToken(snapshot.data()));
+  }
+}
+
+function clearUserSyncCache(uid) {
+  const prefixes = [
+    `profile:${uid}`,
+    `settings:${uid}`,
+    `workspace:${uid}:`,
+    `concepts:${uid}:`,
+    `notes:${uid}:`,
+    `session:${uid}:`,
+    `message:${uid}:`,
+    `user:${uid}`
+  ];
+  for (const cache of [writeSignatures, documentRevisions, knownDocuments, knownSessions, knownMessages]) {
+    for (const key of cache.keys()) {
+      if (prefixes.some((prefix) => key.startsWith(prefix))) cache.delete(key);
+    }
+  }
+  for (const cache of [knownConcepts, knownNotes]) {
+    for (const key of cache.keys()) {
+      if (key.startsWith(`${uid}:`)) cache.delete(key);
+    }
+  }
+}
+
+async function getRevisionForWrite(ref, cacheKey) {
+  if (documentRevisions.has(cacheKey)) return documentRevisions.get(cacheKey);
+  const snapshot = await getDoc(ref);
+  if (!snapshot.exists()) return null;
+  await rememberDocument(cacheKey, snapshot, true);
+  return documentRevisions.get(cacheKey);
+}
+
+async function updateIfCurrent(ref, cacheKey, patch) {
+  const expectedRevision = await getRevisionForWrite(ref, cacheKey);
+  if (!knownDocuments.has(cacheKey)) throw new Error("Cloud document was not found.");
+  await transactIfRevisionMatches({
+    db,
+    ref,
+    runTransaction,
+    operation: "update",
+    expectedRevision,
+    payload: { ...patch, updatedAt: serverTimestamp() }
+  });
+  const savedSnapshot = await getDoc(ref);
+  if (!savedSnapshot.exists()) {
+    documentRevisions.delete(cacheKey);
+    knownDocuments.delete(cacheKey);
+    throw new Error("Cloud update completed but its saved revision could not be confirmed.");
+  }
+  await rememberDocument(cacheKey, savedSnapshot, true);
+  writeSignatures.delete(cacheKey);
+}
+
+async function deleteIfCurrent(ref, cacheKey) {
+  const expectedRevision = await getRevisionForWrite(ref, cacheKey);
+  if (!knownDocuments.has(cacheKey)) return false;
+  const deleted = await transactIfRevisionMatches({
+    db,
+    ref,
+    runTransaction,
+    operation: "delete",
+    expectedRevision
+  });
+  if (deleted) {
+    knownDocuments.delete(cacheKey);
+    documentRevisions.delete(cacheKey);
+    writeSignatures.delete(cacheKey);
+  }
+  return deleted;
 }
 
 async function ensureUserRecord(uid, authProfile) {
@@ -187,16 +306,16 @@ async function getUserRecord(uid) {
 async function getProfile(uid) {
   const snapshot = await getDoc(userDoc(uid, "profile", "main"));
   if (snapshot.exists()) {
-    knownDocuments.add(`profile:${uid}`);
-    writeSignatures.set(`profile:${uid}`, signature(snapshot.data()));
+    const key = `profile:${uid}`;
+    await rememberDocument(key, snapshot);
+    writeSignatures.set(key, signature(snapshot.data()));
   }
   return snapshot.exists() ? snapshot.data() : null;
 }
 
 async function deleteProfile(uid) {
-  await deleteDoc(userDoc(uid, "profile", "main"));
-  knownDocuments.delete(`profile:${uid}`);
-  writeSignatures.delete(`profile:${uid}`);
+  const key = `profile:${uid}`;
+  await deleteIfCurrent(userDoc(uid, "profile", "main"), key);
 }
 
 async function saveProfile(uid, profile) {
@@ -217,16 +336,16 @@ async function saveProfile(uid, profile) {
 async function getSettings(uid) {
   const snapshot = await getDoc(userDoc(uid, "settings", "main"));
   if (snapshot.exists()) {
-    knownDocuments.add(`settings:${uid}`);
-    writeSignatures.set(`settings:${uid}`, signature(snapshot.data()));
+    const key = `settings:${uid}`;
+    await rememberDocument(key, snapshot);
+    writeSignatures.set(key, signature(snapshot.data()));
   }
   return snapshot.exists() ? snapshot.data() : null;
 }
 
 async function deleteSettings(uid) {
-  await deleteDoc(userDoc(uid, "settings", "main"));
-  knownDocuments.delete(`settings:${uid}`);
-  writeSignatures.delete(`settings:${uid}`);
+  const key = `settings:${uid}`;
+  await deleteIfCurrent(userDoc(uid, "settings", "main"), key);
 }
 
 async function saveSettings(uid, settings) {
@@ -256,7 +375,9 @@ async function listWorkspaces(uid, pageSize = PAGE_SIZE) {
     limit(count)
   );
   const snapshot = await getDocs(q);
-  for (const item of snapshot.docs) knownDocuments.add(`workspace:${uid}:${item.id}`);
+  for (const item of snapshot.docs) {
+    await rememberDocument(`workspace:${uid}:${item.id}`, item);
+  }
   return snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
 }
 
@@ -290,6 +411,9 @@ async function listWorkspaceRecords(uid, workspaceId, recordType) {
     limit(PAGE_SIZE)
   );
   const snapshot = await getDocs(q);
+  for (const item of snapshot.docs) {
+    await rememberDocument(`${recordType}:${uid}:${workspaceId}:${item.id}`, item);
+  }
   return snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
 }
 
@@ -336,9 +460,6 @@ async function saveWorkspaceRecords(uid, workspace) {
     if (!type.known.has(cacheKey)) {
       const existing = await listWorkspaceRecords(uid, workspace.id, type.collection);
       type.known.set(cacheKey, new Set(existing.map((record) => record.id)));
-      for (const record of existing) {
-        knownDocuments.add(`${type.collection}:${uid}:${workspace.id}:${record.id}`);
-      }
     }
     const knownIds = type.known.get(cacheKey);
     const nextIds = new Set();
@@ -356,9 +477,11 @@ async function saveWorkspaceRecords(uid, workspace) {
     }
     for (const id of knownIds) {
       if (nextIds.has(id)) continue;
-      await deleteDoc(userDoc(uid, "workspaces", workspace.id, type.collection, id));
-      writeSignatures.delete(`${type.collection}:${uid}:${workspace.id}:${id}`);
-      knownDocuments.delete(`${type.collection}:${uid}:${workspace.id}:${id}`);
+      const key = `${type.collection}:${uid}:${workspace.id}:${id}`;
+      await deleteIfCurrent(
+        userDoc(uid, "workspaces", workspace.id, type.collection, id),
+        key
+      );
     }
     type.known.set(cacheKey, nextIds);
   }
@@ -369,7 +492,7 @@ async function getWorkspace(uid, workspaceId) {
   if (!snapshot.exists()) return null;
   const workspace = { id: snapshot.id, ...snapshot.data() };
   if (workspace.ownerId !== uid) throw new Error("Workspace ownership check failed.");
-  knownDocuments.add(`workspace:${uid}:${workspaceId}`);
+  await rememberDocument(`workspace:${uid}:${workspaceId}`, snapshot);
   return workspace;
 }
 
@@ -377,11 +500,12 @@ async function updateWorkspace(uid, workspaceId, changes) {
   const ref = userDoc(uid, "workspaces", workspaceId);
   const existing = await getDoc(ref);
   if (!existing.exists()) throw new Error("Workspace not found.");
+  const key = `workspace:${uid}:${workspaceId}`;
+  await rememberDocument(key, existing);
   const allowed = ["title", "description", "systemContext", "level", "color", "totalUnits", "completedUnits", "unitLabel", "assessment", "sourceFileName", "activeSessionId"];
   const patch = Object.fromEntries(Object.entries(changes).filter(([key]) => allowed.includes(key)));
   if (patch.assessment) patch.assessment = cleanAssessment(patch.assessment);
-  await updateDoc(ref, { ...patch, updatedAt: serverTimestamp() });
-  writeSignatures.delete(`workspace:${uid}:${workspaceId}`);
+  await updateIfCurrent(ref, key, patch);
 }
 
 async function deleteWorkspace(uid, workspaceId) {
@@ -395,16 +519,18 @@ async function deleteWorkspace(uid, workspaceId) {
     do {
       records = await listWorkspaceRecords(uid, workspaceId, recordType);
       for (const record of records) {
-        await deleteDoc(userDoc(uid, "workspaces", workspaceId, recordType, record.id));
         const key = `${recordType}:${uid}:${workspaceId}:${record.id}`;
-        writeSignatures.delete(key);
-        knownDocuments.delete(key);
+        await deleteIfCurrent(
+          userDoc(uid, "workspaces", workspaceId, recordType, record.id),
+          key
+        );
       }
     } while (records.length === PAGE_SIZE);
   }
-  await deleteDoc(userDoc(uid, "workspaces", workspaceId));
-  knownDocuments.delete(`workspace:${uid}:${workspaceId}`);
-  writeSignatures.delete(`workspace:${uid}:${workspaceId}`);
+  await deleteIfCurrent(
+    userDoc(uid, "workspaces", workspaceId),
+    `workspace:${uid}:${workspaceId}`
+  );
   knownConcepts.delete(`${uid}:${workspaceId}`);
   knownNotes.delete(`${uid}:${workspaceId}`);
 }
@@ -419,7 +545,9 @@ async function listSessions(uid, workspaceId, pageSize = PAGE_SIZE) {
     limit(count)
   );
   const snapshot = await getDocs(q);
-  for (const item of snapshot.docs) knownDocuments.add(`session:${uid}:${workspaceId}:${item.id}`);
+  for (const item of snapshot.docs) {
+    await rememberDocument(`session:${uid}:${workspaceId}:${item.id}`, item);
+  }
   return snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
 }
 
@@ -443,7 +571,7 @@ async function getSession(uid, workspaceId, sessionId) {
   if (session.ownerId !== uid || session.workspaceId !== workspaceId) {
     throw new Error("Session ownership check failed.");
   }
-  knownDocuments.add(`session:${uid}:${workspaceId}:${sessionId}`);
+  await rememberDocument(`session:${uid}:${workspaceId}:${sessionId}`, snapshot);
   return session;
 }
 
@@ -461,6 +589,8 @@ async function listMessages(uid, workspaceId, sessionId, pageSize = MAX_MESSAGES
   for (const message of messages) {
     const key = `message:${uid}:${workspaceId}:${sessionId}:${message.id}`;
     knownMessages.add(key);
+    const snapshotItem = snapshot.docs.find((item) => item.id === message.id);
+    if (snapshotItem) await rememberDocument(key, snapshotItem);
     writeSignatures.set(key, signature({
       ownerId: uid,
       sessionId,
@@ -512,17 +642,58 @@ async function deleteSession(uid, workspaceId, sessionId) {
     const messages = await listMessages(uid, workspaceId, sessionId, MAX_MESSAGES_PER_SESSION);
     if (!messages.length) break;
     for (const message of messages) {
-      await deleteDoc(userDoc(uid, "workspaces", workspaceId, "sessions", sessionId, "messages", message.id));
-      knownMessages.delete(`message:${uid}:${workspaceId}:${sessionId}:${message.id}`);
+      const key = `message:${uid}:${workspaceId}:${sessionId}:${message.id}`;
+      await deleteIfCurrent(
+        userDoc(uid, "workspaces", workspaceId, "sessions", sessionId, "messages", message.id),
+        key
+      );
+      knownMessages.delete(key);
     }
   }
-  await deleteDoc(userDoc(uid, "workspaces", workspaceId, "sessions", sessionId));
+  await deleteIfCurrent(
+    userDoc(uid, "workspaces", workspaceId, "sessions", sessionId),
+    `session:${uid}:${workspaceId}:${sessionId}`
+  );
   knownSessions.delete(`session:${uid}:${workspaceId}:${sessionId}`);
-  knownDocuments.delete(`session:${uid}:${workspaceId}:${sessionId}`);
+}
+
+async function clearSessionMessages(uid, workspaceId, sessionId) {
+  requireUid(uid);
+  return clearOwnedSessionMessages({
+    uid,
+    workspaceId,
+    sessionId,
+    getWorkspace,
+    getSession,
+    listMessages,
+    deleteMessage: async (ownerId, courseId, learningSessionId, messageId) => {
+      const key = `message:${ownerId}:${courseId}:${learningSessionId}:${messageId}`;
+      await deleteIfCurrent(userDoc(
+        ownerId,
+        "workspaces",
+        courseId,
+        "sessions",
+        learningSessionId,
+        "messages",
+        messageId
+      ), key);
+      knownMessages.delete(key);
+    },
+    resetSession: async (ownerId, courseId, learningSessionId) => {
+      const key = `session:${ownerId}:${courseId}:${learningSessionId}`;
+      await updateIfCurrent(
+        userDoc(ownerId, "workspaces", courseId, "sessions", learningSessionId),
+        key,
+        { messageCount: 0, summary: "" }
+      );
+      knownSessions.add(key);
+    }
+  });
 }
 
 async function loadAppState(uid, authUser = {}) {
   requireUid(uid);
+  clearUserSyncCache(uid);
   const [profile, settings, workspaces] = await Promise.all([
     getProfile(uid),
     getSettings(uid),
@@ -643,7 +814,11 @@ async function loadAppState(uid, authUser = {}) {
           reviewSchedule: parseStoredJson(concept.reviewSchedule, "concept review schedule", {})
         })),
         notes: notes.map(({ id, position, ownerId, workspaceId, updatedAt, createdAt, ...note }) => ({ id, ...note })),
-        assessment: { ...(workspace.assessment || {}), history: assessmentHistory },
+        assessment: {
+          ...(workspace.assessment || {}),
+          currentItem: parseStoredJson(workspace.assessment?.currentItem, "active assessment item", null),
+          history: assessmentHistory
+        },
         sourceFileName: workspace.sourceFileName || "",
         activeSessionId: workspace.activeSessionId || sessions[0]?.id || null,
         sessions
@@ -786,6 +961,7 @@ const dataService = {
   updateSession: saveSession,
   listMessages,
   saveSessionMessages,
+  clearSessionMessages,
   deleteSession,
   loadAppState,
   saveAppState,

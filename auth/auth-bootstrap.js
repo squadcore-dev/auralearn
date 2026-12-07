@@ -11,8 +11,11 @@
   const accountPhoto = document.getElementById("authAccountPhoto");
   let authApi = null;
   let dataApi = null;
+  let recoveryApi = null;
   let hasLoadedApp = false;
   let wasAuthenticated = false;
+  let loadedAuthUid = null;
+  let requiresAppReload = false;
   let authStateUnsubscribe = null;
   let authRetryInFlight = false;
 
@@ -35,9 +38,6 @@
     }
     if (error?.code === "auth/popup-blocked") {
       return "Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.";
-    }
-    if (error?.code === "auth/popup-timeout") {
-      return "Google sign-in did not respond in time. Check your connection or pop-up blocker, then try again.";
     }
     if (error?.code === "auth/network-request-failed") {
       return "Google sign-in could not reach Firebase. Check your connection and try again.";
@@ -98,6 +98,15 @@
     if (gate) gate.hidden = false;
   }
 
+  function clearPrivateSession() {
+    hidePrivateApp();
+    if (loadedAuthUid) requiresAppReload = true;
+    delete window.AURALEARN_INITIAL_STATE;
+    delete window.AURALEARN_IMPORT_LEGACY;
+    delete window.auralearnAuth;
+    delete window.auralearnData;
+  }
+
   async function start() {
     if (testMode) {
       if (gate) gate.hidden = true;
@@ -121,12 +130,14 @@
 
     setStatus("Connecting securely…", false, true);
     try {
-      const [authModule, dataModule] = await Promise.all([
+      const [authModule, dataModule, recoveryModule] = await Promise.all([
         import("./auth-service.js"),
-        import("./data-service.js")
+        import("./data-service.js"),
+        import("./recovery-flow.mjs")
       ]);
       authApi = authModule;
       dataApi = dataModule.dataService;
+      recoveryApi = recoveryModule;
       if (signInButton) {
         signInButton.hidden = false;
         signInButton.disabled = false;
@@ -173,13 +184,13 @@
 
   async function handleAuthState(user, error) {
     if (error) {
-      hidePrivateApp();
+      clearPrivateSession();
       setStatus(authErrorMessage(error), true);
       if (retryButton) retryButton.hidden = false;
       return;
     }
     if (!user) {
-      hidePrivateApp();
+      clearPrivateSession();
       if (wasAuthenticated) {
         window.location.reload();
         return;
@@ -192,17 +203,23 @@
       return;
     }
 
+    if (requiresAppReload) {
+      window.location.reload();
+      return;
+    }
+
+    if (loadedAuthUid && loadedAuthUid !== user.uid) {
+      clearPrivateSession();
+      window.location.reload();
+      return;
+    }
+
     wasAuthenticated = true;
     if (signInButton) signInButton.hidden = true;
     if (retryButton) retryButton.hidden = true;
     setStatus("Loading your private learning data…", false, true);
     try {
-      await dataApi.ensureUserRecord(user.uid, {
-        email: user.email || "",
-        displayName: user.displayName || "",
-        photoURL: user.photoURL || ""
-      });
-      const initialState = await dataApi.loadAppState(user.uid, user);
+      const initialState = await recoveryApi.loadAccountForRecovery(user.uid, user, dataApi);
       const hasCloudData = initialState.__hasCloudData === true;
       delete initialState.__hasCloudData;
       window.AURALEARN_INITIAL_STATE = initialState;
@@ -240,6 +257,7 @@
         displayName: user.displayName || ""
       };
       window.auralearnData = dataApi;
+      loadedAuthUid = user.uid;
       const accountLabel = document.getElementById("authAccountLabel");
       if (accountLabel) accountLabel.textContent = user.email || user.displayName || "Google account";
       showAccountProfile(user);
@@ -247,7 +265,7 @@
       if (gate) gate.hidden = true;
       loadAppScript();
     } catch (loadError) {
-      hidePrivateApp();
+      clearPrivateSession();
       setStatus(dataLoadErrorMessage(loadError), true);
       if (retryButton) retryButton.hidden = false;
     }

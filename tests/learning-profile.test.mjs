@@ -332,6 +332,7 @@ assert.equal(geminiPayload.generationConfig.maxOutputTokens, 900);
 
 // Gemini-backed end-of-session memory updater + HTTP 429 fallback
 let capturedUrl = "";
+let capturedHeaders = null;
 let capturedBody = null;
 const geminiResult = await generateSessionMemorySummary({
   subject: { name: "Operating Systems" },
@@ -344,6 +345,7 @@ const geminiResult = await generateSessionMemorySummary({
   canUseNetwork: true,
   fetchFn: async (url, options) => {
     capturedUrl = url;
+    capturedHeaders = options.headers;
     capturedBody = JSON.parse(options.body);
     return {
       ok: true,
@@ -359,6 +361,8 @@ const geminiResult = await generateSessionMemorySummary({
 });
 assert.equal(geminiResult.source, "gemini");
 assert.ok(capturedUrl.includes("gemini-2.0-flash:generateContent"));
+assert.equal(capturedUrl.includes("test-gemini-key"), false);
+assert.equal(capturedHeaders["x-goog-api-key"], "test-gemini-key");
 assert.ok(capturedBody.systemInstruction.parts[0].text.includes("session memory compressor"));
 assert.equal(capturedBody.generationConfig.maxOutputTokens, 120);
 
