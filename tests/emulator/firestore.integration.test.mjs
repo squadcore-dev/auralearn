@@ -10,25 +10,36 @@ import {
 import { deleteApp, initializeApp } from "firebase/app";
 import {
   Timestamp,
+  collection,
   connectFirestoreEmulator,
+  disableNetwork,
   doc,
+  enableNetwork,
   getDoc,
   getFirestore,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
-  updateDoc
+  terminate,
+  updateDoc,
+  where
 } from "firebase/firestore";
 import {
   createRevisionToken,
   transactIfRevisionMatches
 } from "../../auth/versioned-write.mjs";
+import { createRealtimeListenerManager } from "../../auth/realtime-listeners.mjs";
 
 const PROJECT_ID = "demo-auralearn-stage1";
 const HOST = "127.0.0.1";
 const PORT = 8080;
 const RULES = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
 let environment;
+const clientDatabases = new Set();
 
 before(async () => {
   environment = await initializeTestEnvironment({
@@ -38,7 +49,11 @@ before(async () => {
 });
 
 after(async () => {
-  await environment?.cleanup();
+  try {
+    await Promise.all([...clientDatabases].map((database) => terminate(database._delegate)));
+  } finally {
+    await environment?.cleanup();
+  }
 });
 
 beforeEach(async () => {
@@ -61,7 +76,9 @@ function profileData(uid, updatedAt = Timestamp.fromMillis(1700000000000)) {
 }
 
 function accountDb(uid, device = "device") {
-  return environment.authenticatedContext(uid, { device }).firestore();
+  const database = environment.authenticatedContext(uid, { device }).firestore();
+  clientDatabases.add(database);
+  return database;
 }
 
 async function seedProfile(uid, data = profileData(uid)) {
@@ -75,6 +92,76 @@ async function readRevision(db, uid) {
   const snapshot = await getDoc(doc(db, profilePath(uid)));
   assert.equal(snapshot.exists(), true);
   return createRevisionToken(snapshot.data());
+}
+
+function createListenerManager(db, getCurrentUid) {
+  return createRealtimeListenerManager({
+    getCurrentUid,
+    db,
+    doc,
+    collection,
+    query,
+    where,
+    orderBy,
+    limit,
+    onSnapshot,
+    pageSize: 20,
+    messageLimit: 20
+  });
+}
+
+function waitFor(predicate, message, timeout = 7000) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (predicate()) {
+        resolve();
+      } else if (Date.now() - started >= timeout) {
+        reject(new Error(`Timed out waiting for ${message}.`));
+      } else {
+        setTimeout(check, 25);
+      }
+    };
+    check();
+  });
+}
+
+async function seedRealtimeWorkspace(uid, workspaceId = "workspace-a") {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const firestore = context.firestore();
+    const workspaceRef = doc(firestore, "users", uid, "workspaces", workspaceId);
+    await setDoc(workspaceRef, {
+      ownerId: uid,
+      studentId: `student-${uid}`,
+      title: "Algebra",
+      updatedAt: Timestamp.fromMillis(1700000000000)
+    });
+    await setDoc(doc(workspaceRef, "sessions", "session-a"), {
+      ownerId: uid,
+      workspaceId,
+      updatedAt: Timestamp.fromMillis(1700000000000),
+      messageCount: 0
+    });
+    await setDoc(doc(workspaceRef, "concepts", "concept-a"), {
+      ownerId: uid,
+      workspaceId,
+      position: 0,
+      updatedAt: Timestamp.fromMillis(1700000000000)
+    });
+    await setDoc(doc(workspaceRef, "notes", "note-a"), {
+      ownerId: uid,
+      workspaceId,
+      position: 0,
+      updatedAt: Timestamp.fromMillis(1700000000000)
+    });
+    await setDoc(doc(workspaceRef, "sessions", "session-a", "messages", "message-a"), {
+      ownerId: uid,
+      sessionId: "session-a",
+      position: 0,
+      text: "hello",
+      updatedAt: Timestamp.fromMillis(1700000000000)
+    });
+  });
 }
 
 function updateProfile(db, uid, expectedRevision, fields) {
@@ -357,4 +444,141 @@ test("Firestore rules isolate user documents on reads and writes", async () => {
     (await getDoc(profileA)).data().globalLearningContext,
     "{}"
   );
+});
+
+test("realtime snapshots carry cloud updates and duplicate starts do not duplicate listeners", async () => {
+  await seedProfile("student-a");
+  await seedRealtimeWorkspace("student-a");
+  const listenerDb = accountDb("student-a", "listener");
+  const writerDb = accountDb("student-a", "writer");
+  const uid = "student-a";
+  const events = [];
+  const errors = [];
+  const deliveries = [];
+  const manager = createListenerManager(listenerDb, () => uid);
+  const stop = manager.start(uid, async (event) => {
+    events.push(event);
+    if (event.type === "profile" && event.data?.globalLearningContext === "{\"order\":1}") {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (event.type === "profile") deliveries.push(event.data?.globalLearningContext);
+    return true;
+  }, (error, details) => errors.push({ error, details }));
+
+  await waitFor(
+    () => events.some((event) => event.type === "message" && event.id === "message-a"),
+    "initial message snapshot"
+  );
+  const listenerCount = manager.listenerCount(uid);
+  assert.ok(listenerCount >= 7);
+  assert.equal(manager.start(uid, () => assert.fail("duplicate listener callback ran")), stop);
+  assert.equal(manager.listenerCount(uid), listenerCount);
+
+  await updateDoc(doc(writerDb, profilePath(uid)), {
+    globalLearningContext: "{\"from\":\"second-client\"}",
+    updatedAt: serverTimestamp()
+  });
+  await waitFor(
+    () => events.some((event) =>
+      event.type === "profile" &&
+      event.changeType === "upsert" &&
+      event.data.globalLearningContext === "{\"from\":\"second-client\"}"
+    ),
+    "profile update from a second client"
+  );
+  await updateDoc(doc(writerDb, profilePath(uid)), {
+    globalLearningContext: "{\"order\":1}",
+    updatedAt: serverTimestamp()
+  });
+  await updateDoc(doc(writerDb, profilePath(uid)), {
+    globalLearningContext: "{\"order\":2}",
+    updatedAt: serverTimestamp()
+  });
+  await waitFor(
+    () => deliveries.includes("{\"order\":2}"),
+    "ordered delivery of consecutive profile revisions"
+  );
+  assert.deepEqual(
+    deliveries.filter((value) => value === "{\"order\":1}" || value === "{\"order\":2}"),
+    ["{\"order\":1}", "{\"order\":2}"]
+  );
+  assert.equal(errors.length, 0);
+
+  stop();
+  assert.equal(manager.listenerCount(uid), 0);
+  const eventCountAfterStop = events.length;
+  await updateDoc(doc(writerDb, profilePath(uid)), {
+    globalLearningContext: "{\"after\":\"sign-out\"}",
+    updatedAt: serverTimestamp()
+  });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(events.length, eventCountAfterStop);
+});
+
+test("account switching stops old UID listeners and reports permission denial without data leakage", async () => {
+  await seedProfile("student-a");
+  await seedProfile("student-b");
+  const signedInAsA = accountDb("student-a");
+  let currentUid = "student-a";
+  const events = [];
+  const errors = [];
+  const manager = createListenerManager(signedInAsA, () => currentUid);
+
+  manager.start("student-a", (event) => {
+    events.push(event);
+    return true;
+  }, (error, details) => errors.push({ error, details }));
+  await waitFor(
+    () => events.some((event) => event.uid === "student-a" && event.type === "profile"),
+    "UID A profile snapshot"
+  );
+
+  currentUid = "student-b";
+  manager.start("student-b", (event) => {
+    events.push(event);
+    return true;
+  }, (error, details) => errors.push({ error, details }));
+  await waitFor(
+    () => errors.some((entry) =>
+      entry.details.uid === "student-b" && entry.error.code === "permission-denied"
+    ),
+    "permission-denied listener error for the switched UID"
+  );
+
+  assert.equal(manager.listenerCount("student-a"), 0);
+  assert.equal(events.some((event) => event.uid === "student-b"), false);
+  assert.equal(events.some((event) => event.data?.ownerId === "student-a" && event.uid === "student-b"), false);
+  manager.stop("student-b");
+});
+
+test("realtime listeners recover after Firestore network interruption", { timeout: 20000 }, async () => {
+  await seedProfile("student-a");
+  const listenerDb = accountDb("student-a", "listener");
+  const writerDb = accountDb("student-a", "writer");
+  const events = [];
+  const manager = createListenerManager(listenerDb, () => "student-a");
+  const stop = manager.start("student-a", (event) => {
+    events.push(event);
+    return true;
+  });
+
+  try {
+    await waitFor(() => events.some((event) => event.type === "profile"), "initial profile snapshot");
+    await disableNetwork(listenerDb);
+    await updateDoc(doc(writerDb, profilePath("student-a")), {
+      globalLearningContext: "{\"after\":\"reconnect\"}",
+      updatedAt: serverTimestamp()
+    });
+    await enableNetwork(listenerDb);
+    await waitFor(
+      () => events.some((event) =>
+        event.type === "profile" &&
+        event.data?.globalLearningContext === "{\"after\":\"reconnect\"}"
+      ),
+      "profile snapshot after reconnect"
+    );
+  } finally {
+    await enableNetwork(listenerDb);
+    stop();
+  }
 });

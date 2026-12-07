@@ -80,11 +80,45 @@
     if (accountChip) accountChip.hidden = false;
   }
 
-  function loadAppScript() {
-    if (hasLoadedApp) return;
+  function startRealtimeSync(uid) {
+    if (!dataApi || typeof dataApi.startRealtimeSync !== "function") return;
+    Promise.resolve(window.auralearnRealtimeReady).then(() => {
+      if (loadedAuthUid !== uid) return;
+      if (typeof window.auralearnApplyCloudChange !== "function") {
+        throw new Error("Realtime state integration is unavailable.");
+      }
+      dataApi.startRealtimeSync(uid, window.auralearnApplyCloudChange, (error, details) => {
+        console.error("AuraLearn realtime synchronization failed:", error, details);
+        const message = error?.code === "permission-denied"
+          ? "Live sync was denied by Firestore. Your current local state was preserved."
+          : `Live sync paused: ${error?.message || "Firestore listener failed."}`;
+        if (typeof window.auralearnRealtimeError === "function") {
+          window.auralearnRealtimeError(error, message);
+        } else {
+          setStatus(message, true, true);
+        }
+      });
+    }).catch((error) => {
+      console.error("AuraLearn realtime synchronization could not start:", error);
+      if (typeof window.auralearnRealtimeError === "function") {
+        window.auralearnRealtimeError(error, `Live sync could not start: ${error.message}`);
+      } else {
+        setStatus(`Live sync could not start: ${error.message}`, true, true);
+      }
+    });
+  }
+
+  function loadAppScript(uid = "") {
+    if (hasLoadedApp) {
+      if (uid) startRealtimeSync(uid);
+      return;
+    }
     hasLoadedApp = true;
     const script = document.createElement("script");
     script.src = "./app1.js";
+    script.onload = () => {
+      if (uid) startRealtimeSync(uid);
+    };
     script.onerror = () => {
       hasLoadedApp = false;
       setStatus("The application could not be loaded. Check the deployment files and retry.", true);
@@ -99,12 +133,16 @@
   }
 
   function clearPrivateSession() {
+    if (dataApi?.stopRealtimeSync) dataApi.stopRealtimeSync(loadedAuthUid || undefined);
     hidePrivateApp();
     if (loadedAuthUid) requiresAppReload = true;
     delete window.AURALEARN_INITIAL_STATE;
     delete window.AURALEARN_IMPORT_LEGACY;
     delete window.auralearnAuth;
     delete window.auralearnData;
+    delete window.auralearnApplyCloudChange;
+    delete window.auralearnRealtimeError;
+    delete window.auralearnRealtimeReady;
   }
 
   async function start() {
@@ -208,6 +246,11 @@
       return;
     }
 
+    if (loadedAuthUid === user.uid) {
+      startRealtimeSync(user.uid);
+      return;
+    }
+
     if (loadedAuthUid && loadedAuthUid !== user.uid) {
       clearPrivateSession();
       window.location.reload();
@@ -263,7 +306,7 @@
       showAccountProfile(user);
       if (app) app.hidden = false;
       if (gate) gate.hidden = true;
-      loadAppScript();
+      loadAppScript(user.uid);
     } catch (loadError) {
       clearPrivateSession();
       setStatus(dataLoadErrorMessage(loadError), true);

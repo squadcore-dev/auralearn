@@ -25,6 +25,10 @@ Do not publish APK, AAB, EXE, MSI, or App Store download links until those artif
 
 The local `twa-manifest.json` describes the desired package and host, but is not a built Android project and contains no signing certificate or verified Digital Asset Links fingerprint.
 
+## AI provider keys
+
+The current app is a browser-only Bring Your Own Key (BYOK) client. Provider keys are stored in browser `localStorage`, scoped by the signed-in Firebase UID, and sent directly from the browser to the chosen provider. They are not encrypted or protected from scripts running on the app origin. Do not enter organization-wide or otherwise privileged server credentials. For production use with shared credentials, add a server-side proxy with authentication, input validation, rate limiting, and secret management; no such proxy is included in this repository.
+
 ## Windows PWA
 
 Use the deployed HTTPS site in Microsoft Edge or Chrome. Open the browser menu and select **Apps → Install AuraLearn** (Edge) or the browser's **Install AuraLearn** action (Chrome). This installs the PWA in its own application window; it is not an EXE/MSI package.
@@ -42,7 +46,7 @@ This is an iOS PWA, not an App Store application. A native iOS release requires 
 
 ## Firebase accounts and private cloud data
 
-The app uses Firebase Authentication (Google provider) and Cloud Firestore. Each account's profile, settings, workspaces, sessions, messages, concepts, and notes are stored below `users/{uid}`. Files attached to chat remain in browser IndexedDB and are not synced.
+The app uses Firebase Authentication (Google provider) and Cloud Firestore. Each account's profile, settings, workspaces, sessions, messages, concepts, and notes are stored below `users/{uid}`. Original course files are stored in browser IndexedDB and are not synced. Chat uploads are parsed in the browser; extracted document text is included in the chat message and synced to that account's Firestore history. Raw chat-upload files are not retained there. Audio/video bytes are sent to Gemini for the request and are not stored in the chat message.
 
 ### Firebase project setup
 
@@ -60,7 +64,7 @@ firebase login
 firebase deploy --only firestore:indexes --project auralearn-49bd1
 ```
 
-AuraLearn uses Google popup sign-in on desktop, including GitHub Pages, and redirect sign-in on mobile; popup-blocked desktop sign-in falls back to redirect. The service worker adds `Cross-Origin-Opener-Policy: same-origin-allow-popups` to controlled page navigations for popup sign-in. On a first visit it reloads once after taking control; hosts that support response-header configuration should set the same header directly as well.
+AuraLearn uses Google popup sign-in first on all browsers; if the browser blocks the popup or it times out, the app falls back to redirect sign-in. The service worker adds `Cross-Origin-Opener-Policy: same-origin-allow-popups` to controlled page navigations for popup sign-in. On a first visit it reloads once after taking control; hosts that support response-header configuration should set the same header directly as well.
 
 ### Firebase code layout
 

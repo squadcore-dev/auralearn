@@ -1,4 +1,4 @@
-const CACHE_NAME = "auralearn-v34-cache-v18";
+const CACHE_NAME = "auralearn-v34-cache-v20";
 const FILES = [
   "./",
   "./index.html",
@@ -11,7 +11,11 @@ const FILES = [
   "./firebase.js",
   "./auth/auth-bootstrap.js",
   "./auth/auth-service.js",
+  "./auth/sign-in-flow.mjs",
   "./auth/data-service.js",
+  "./session-message-deletion.mjs",
+  "./gemini-interactions.mjs",
+  "./assessment-utils.mjs",
   "./app1.js",
   "./manifest1.json",
   "./auralearn-app-icon-500.png",

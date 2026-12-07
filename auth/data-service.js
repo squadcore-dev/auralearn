@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
@@ -14,6 +15,12 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 import { auth, db } from "../firebase.js";
 import { clearOwnedSessionMessages } from "../session-message-deletion.mjs";
+import {
+  normalizeRealtimeChange,
+  realtimeCacheKey,
+  realtimeWriteSignature
+} from "./realtime-events.mjs";
+import { createRealtimeListenerManager } from "./realtime-listeners.mjs";
 import { createRevisionToken, transactIfRevisionMatches } from "./versioned-write.mjs";
 
 const PAGE_SIZE = 20;
@@ -25,6 +32,19 @@ const knownSessions = new Set();
 const knownMessages = new Set();
 const knownConcepts = new Map();
 const knownNotes = new Map();
+const realtimeListeners = createRealtimeListenerManager({
+  getCurrentUid: () => auth.currentUser?.uid || "",
+  db,
+  doc,
+  collection,
+  query,
+  where,
+  orderBy,
+  limit,
+  onSnapshot,
+  pageSize: PAGE_SIZE,
+  messageLimit: MAX_MESSAGES_PER_SESSION
+});
 
 function requireUid(uid) {
   const actualUid = auth.currentUser?.uid;
@@ -226,6 +246,93 @@ function clearUserSyncCache(uid) {
       if (key.startsWith(`${uid}:`)) cache.delete(key);
     }
   }
+}
+
+function removeRealtimeCache(uid, event) {
+  const key = realtimeCacheKey(uid, event);
+  for (const cache of [writeSignatures, documentRevisions, knownDocuments, knownSessions, knownMessages]) {
+    cache.delete(key);
+  }
+  if (event.type === "concept" || event.type === "note") {
+    const records = event.type === "concept" ? knownConcepts : knownNotes;
+    records.get(`${uid}:${event.workspaceId}`)?.delete(event.id);
+  } else if (event.type === "session") {
+    const prefix = `message:${uid}:${event.workspaceId}:${event.id}:`;
+    for (const cache of [writeSignatures, documentRevisions, knownDocuments, knownMessages]) {
+      for (const cachedKey of cache.keys()) {
+        if (cachedKey.startsWith(prefix)) cache.delete(cachedKey);
+      }
+    }
+  } else if (event.type === "workspace") {
+    const prefixes = [
+      `concepts:${uid}:${event.id}:`,
+      `notes:${uid}:${event.id}:`,
+      `session:${uid}:${event.id}:`,
+      `message:${uid}:${event.id}:`
+    ];
+    for (const cache of [writeSignatures, documentRevisions, knownDocuments, knownSessions, knownMessages]) {
+      for (const cachedKey of cache.keys()) {
+        if (prefixes.some((prefix) => cachedKey.startsWith(prefix))) cache.delete(cachedKey);
+      }
+    }
+    knownConcepts.delete(`${uid}:${event.id}`);
+    knownNotes.delete(`${uid}:${event.id}`);
+  }
+}
+
+function cacheAcceptedRealtimeChange(uid, event) {
+  if (event.changeType === "removed") {
+    removeRealtimeCache(uid, event);
+    return;
+  }
+  const key = realtimeCacheKey(uid, event);
+  knownDocuments.add(key);
+  documentRevisions.set(key, event.revision);
+  writeSignatures.set(key, signature(realtimeWriteSignature(event)));
+  if (event.type === "session") knownSessions.add(key);
+  if (event.type === "message") knownMessages.add(key);
+  if (event.type === "concept" || event.type === "note") {
+    const records = event.type === "concept" ? knownConcepts : knownNotes;
+    const workspaceKey = `${uid}:${event.workspaceId}`;
+    if (!records.has(workspaceKey)) records.set(workspaceKey, new Set());
+    records.get(workspaceKey).add(event.id);
+  }
+}
+
+function startRealtimeSync(uid, onChange, onError) {
+  requireUid(uid);
+  return realtimeListeners.start(uid, async (rawEvent) => {
+    if (auth.currentUser?.uid !== uid) return false;
+    try {
+      const event = normalizeRealtimeChange(rawEvent);
+      event.storedData = rawEvent.data;
+      event.revision = rawEvent.data ? await createRevisionToken(rawEvent.data) : null;
+      if (auth.currentUser?.uid !== uid) return false;
+      const accepted = await onChange(event);
+      if (auth.currentUser?.uid !== uid) return false;
+      if (accepted === true) cacheAcceptedRealtimeChange(uid, event);
+      return accepted === true;
+    } catch (error) {
+      if (typeof onError === "function") {
+        onError(error, { uid, key: rawEvent.key, type: rawEvent.type });
+      }
+      return false;
+    }
+  }, (error, details) => {
+    if (auth.currentUser?.uid === uid && typeof onError === "function") onError(error, details);
+  });
+}
+
+function stopRealtimeSync(uid) {
+  realtimeListeners.stop(uid);
+}
+
+function acceptRealtimeChange(uid, event) {
+  requireUid(uid);
+  if (!event || event.uid !== uid || (!event.revision && event.changeType !== "removed")) {
+    throw new Error("Cannot accept a realtime revision for a different or invalid account record.");
+  }
+  cacheAcceptedRealtimeChange(uid, event);
 }
 
 async function getRevisionForWrite(ref, cacheKey) {
@@ -733,7 +840,7 @@ async function loadAppState(uid, authUser = {}) {
     const sessions = await listSessions(uid, workspace.id);
     for (const session of sessions) {
       const messages = await listMessages(uid, workspace.id, session.id);
-      session.messages = messages.map(({ role, text, provider, attachmentContext }) => {
+      session.messages = messages.map(({ id, role, text, provider, attachmentContext }) => {
         let parsedAttachments = [];
         try {
           const value = JSON.parse(attachmentContext || "[]");
@@ -742,6 +849,7 @@ async function loadAppState(uid, authUser = {}) {
           parsedAttachments = [];
         }
         return {
+          id,
           role,
           text,
           provider,
@@ -963,6 +1071,9 @@ const dataService = {
   saveSessionMessages,
   clearSessionMessages,
   deleteSession,
+  startRealtimeSync,
+  stopRealtimeSync,
+  acceptRealtimeChange,
   loadAppState,
   saveAppState,
   PAGE_SIZE

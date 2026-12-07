@@ -1,0 +1,87 @@
+# AuraLearn V3.4 Repair Report
+
+**Date:** 2026-12-07  
+**Baseline:** [`AURALEARN_V3.4_FULL_AUDIT_REPORT.md`](./AURALEARN_V3.4_FULL_AUDIT_REPORT.md) is the pre-repair audit. This report updates the status of its findings.
+
+## Executive result
+
+The local changes address chat deletion, the generic assessment flow, unsafe same-origin code execution, the mobile sign-in decision, the Gemini summary key URL, and attachment limits. The browser-isolated regressions and Node tests pass.
+
+**This is not a production or controlled-student-testing approval.** A deterministic verifier for independent learning evidence does not exist. To avoid false mastery, new model proposals are now treated as assisted evidence; this prevents new mastery/XP awards until a trustworthy app-side verifier is implemented. Firebase rules, account isolation, persistence, real-device sign-in, and live providers also remain unverified.
+
+## Findings and disposition
+
+| Severity | Finding | Disposition |
+|---|---|---|
+| CRITICAL | Confirmed critical issue | **None confirmed by static review or isolated tests.** This is not a production security certification; live authorization was not exercised. |
+| HIGH | Clearing a chat left persisted Firestore messages | **Fixed in client flow; emulator/live verification pending.** The app flushes pending saves, performs owner-checked deletion of message documents, resets session metadata only after deletion, and preserves local conversation state with an explicit error/retry message on failure. |
+| HIGH | Assessment was a fixed generic self-report question | **Replaced with a limited source-recall assessment.** It requires course source text and a configured provider, validates the generated question against that source, checks the exact answer deterministically, and does not award mastery or XP. It is not a broad or free-response assessment. |
+| HIGH | Model-provided independence could grant mastery | **Risk contained; capability remains blocked.** Model flags are not trusted as verification. New evidence is marked assisted and cannot establish independent mastery or XP. Existing mastery is not migrated or downgraded. A verified evidence design is still required. |
+| MEDIUM | Learner JavaScript ran in the application origin | **Fixed and browser-tested.** Code runs in an opaque-origin sandboxed iframe with restrictive CSP; parent storage access and network connections are blocked. |
+| MEDIUM | BYOK keys are stored in browser `localStorage` and sent directly to providers; Gemini summary key was in a URL | **Partially fixed.** The summary key is sent in `x-goog-api-key`, not the query string. Browser-held BYOK remains a risk; use only personal, non-privileged keys until a server-side proxy exists. |
+| MEDIUM | Popup timeout could overlap redirect sign-in | **Fixed in flow selection.** Mobile platforms use redirect; desktop uses popup with redirect fallback only for popup-blocked errors. Real Firebase/device behavior remains untested. |
+| MEDIUM | Multiple attachments could exceed mobile memory budgets | **Partially fixed.** Binary chat files are signature-checked and limited to 20 MB total. Actual uploads/provider limits and device memory were not tested. |
+| MEDIUM | Sequential Firestore reads/writes; attachment serialization limits; production response headers; POST retry may duplicate provider work/cost | **Open.** These remain performance, reliability, and deployment-hardening tasks. |
+| MEDIUM | TWA Digital Asset Links absent | **Open deployment requirement.** No package/signing fingerprint was invented and no `/.well-known/assetlinks.json` was added. |
+| LOW | Incomplete Arabic/French static copy | **Partially open.** New flows are localized, but some existing installation/account text remains untranslated. |
+| LOW | Modals lack complete dialog semantics and focus management | **Open.** Requires a dedicated keyboard/screen-reader accessibility pass. |
+| LOW | Learning Snapshot storage wording is inaccurate | **Open.** Update the snapshot notice to match cloud-synced progress and browser-local course files/provider keys. |
+| LOW | Local-only session-summary fallback was not disclosed | **Fixed.** The UI distinguishes local summaries from AI-generated summaries. |
+| LOW | Legacy V3.2 prompt is loaded but unused | **Open.** Confirm compatibility intent before removing or repurposing it. |
+
+## Implementation details
+
+- **Chat deletion:** `app1.js`, `auth/data-service.js`, and `session-message-deletion.mjs` implement a retryable delete path. Workspace, session, and message ownership are checked; deletion proceeds in batches and verifies the collection is empty before resetting session metadata. Failed deletion keeps the conversation available and reports the failure. Busy deletion now gives a localized message.
+- **Assessment:** `assessment-utils.mjs` validates the source-grounded multiple-choice item and scores the selected option. The app persists the active item, handles interrupted/completed attempts, asks for the selected response language, and explicitly avoids treating the result as mastery.
+- **Learning integrity:** `app1.js` makes the provider’s independence claim advisory. The V3.4 engine’s diagnosis, scheduling, profile, planner, and mastery transition rules were retained; no engine simplification was made. Because no application-owned independence verifier exists, new independent evidence and related mastery rewards remain unavailable.
+- **Authentication and account state:** `auth/sign-in-flow.mjs` and `auth/auth-service.js` select redirect on mobile and avoid a timeout race. `auth/auth-bootstrap.js` clears private state and reloads on account changes or invalid private state. These changes have mocked tests only.
+- **Privacy and execution:** `learning-profile1.js` no longer puts the Gemini summary key in the URL. The code lab sandbox was tested for parent-storage isolation and CSP-blocked network access.
+- **Files and PWA:** Chat attachment signatures and aggregate size are validated. `firestore.rules` validates the persisted assessment fields. `sw1.js` is at cache version v20 and precaches the new modules; existing authentication no-store behavior was preserved.
+- **Errors and localization:** English, Arabic, and French strings cover the new assessment, attachment, local-summary, and chat-busy states.
+
+## Files changed
+
+**Created**
+
+- `assessment-utils.mjs`
+- `session-message-deletion.mjs`
+- `auth/sign-in-flow.mjs`
+- `tests/assessment-utils.test.mjs`
+- `tests/session-message-deletion.test.mjs`
+- `tests/sign-in-flow.test.mjs`
+
+**Modified**
+
+- `app1.js`
+- `auth/auth-service.js`
+- `auth/auth-bootstrap.js`
+- `auth/data-service.js`
+- `firestore.rules`
+- `learning-profile1.js`
+- `ui-translations1.js`
+- `sw1.js`
+- `tests/audit-tests.js`
+- `tests/learning-profile.test.mjs`
+
+## Files inspected
+
+Application and learning: `app1.js`, `auralearn-prompt1.js`, `auralearn-v34-engine.js`, `assessment-utils.mjs`, `gemini-interactions.mjs`, `learning-profile1.js`, `ui-translations1.js`, `index.html`, `style1.css`.
+
+Authentication, data, and deployment: `auth/auth-bootstrap.js`, `auth/auth-service.js`, `auth/data-service.js`, `auth/sign-in-flow.mjs`, `firebase.js`, `firebase-config.js`, `firestore.rules`, `firestore.indexes.json`, `firebase.json`, `sw1.js`, `manifest1.json`, `twa-manifest.json`, `RELEASE-GUIDE.md`.
+
+Tests and prior report: `tests/audit-app.html`, `tests/audit-isolation.js`, `tests/audit-tests.html`, `tests/audit-tests.js`, `tests/assessment-utils.test.mjs`, `tests/gemini-interactions.test.mjs`, `tests/learning-profile-regression.test.mjs`, `tests/learning-profile.test.mjs`, `tests/session-message-deletion.test.mjs`, `tests/sign-in-flow.test.mjs`, and the baseline audit report linked above.
+
+The nine PNG assets were inventoried; manifest icon paths and service-worker asset references were checked for existence, not pixel-content audited. An unexplained root file named `=0` was identified but not modified.
+
+## Security and deployment notes
+
+- Browser-stored BYOK credentials remain accessible to scripts/extensions with access to the application origin. Do not enter privileged or organization-wide keys. A backend proxy with authentication, input validation, rate limiting, and secret management is not included.
+- Firebase web configuration is public client configuration, not a service-account key. No service-account credential was found.
+- Firestore rules were statically reviewed and updated, but were **not compiled, deployed, or emulator-tested**. Deploy the updated rules before relying on assessment persistence.
+- No migration for existing student data was identified; older records receive defaults in the app. No production data was accessed or changed.
+- No `package.json` or configured lint/build scripts were present. The Firebase CLI was unavailable.
+- No changes were committed.
+
+## Verdict
+
+The isolated local regressions pass, but **real student readiness is not established**. Keep the release limited to isolated/internal testing until the independent-evidence verifier is designed and Firebase Emulator, two-account isolation, persistence/deletion, live-provider, and physical-device tests pass. See [`AURALEARN_V3.4_FINAL_TEST_REPORT.md`](./AURALEARN_V3.4_FINAL_TEST_REPORT.md) and [`AURALEARN_V3.4_REMAINING_TASKS.md`](./AURALEARN_V3.4_REMAINING_TASKS.md).

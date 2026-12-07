@@ -160,11 +160,11 @@ service cloud.firestore {
       return value is map &&
         value.keys().hasAll([
           "status", "type", "id", "startedAt", "endedAt", "currentQuestion",
-          "interruptedReason", "lastResult", "history"
+          "currentItem", "selectedOptionId", "interruptedReason", "lastResult", "history"
         ]) &&
         value.keys().hasOnly([
           "status", "type", "id", "startedAt", "endedAt", "currentQuestion",
-          "interruptedReason", "lastResult", "history"
+          "currentItem", "selectedOptionId", "interruptedReason", "lastResult", "history"
         ]) &&
         value.status in ["idle", "active", "completed", "interrupted"] &&
         value.type in ["formative", "summative"] &&
@@ -172,6 +172,8 @@ service cloud.firestore {
         boundedString(value.startedAt, 40) &&
         boundedString(value.endedAt, 40) &&
         boundedString(value.currentQuestion, 200) &&
+        boundedString(value.currentItem, 6000) &&
+        value.selectedOptionId in ["", "A", "B", "C", "D"] &&
         boundedString(value.interruptedReason, 120) &&
         boundedString(value.lastResult, 40) &&
         (boundedString(value.history, 160000) || value.history is list);
