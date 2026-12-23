@@ -12,6 +12,8 @@
   let authApi = null;
   let dataApi = null;
   let recoveryApi = null;
+  let conflictMergeApi = null;
+  let conflictDraftApi = null;
   let hasLoadedApp = false;
   let wasAuthenticated = false;
   let loadedAuthUid = null;
@@ -140,6 +142,10 @@
     delete window.AURALEARN_INITIAL_CLOUD_DATA;
     delete window.AURALEARN_INITIAL_SAVE_REQUIRED;
     delete window.AURALEARN_IMPORT_LEGACY;
+    delete window.AURALEARN_CLOUD_BASELINE_STATE;
+    delete window.AURALEARN_RECOVERY_CONFLICTS;
+    delete window.AURALEARN_CONFLICT_RECOVERY;
+    delete window.AURALEARN_CONFLICT_RECOVERY_ERROR;
     delete window.auralearnAuth;
     delete window.auralearnData;
     delete window.auralearnApplyCloudChange;
@@ -170,14 +176,18 @@
 
     setStatus("Connecting securely…", false, true);
     try {
-      const [authModule, dataModule, recoveryModule] = await Promise.all([
+      const [authModule, dataModule, recoveryModule, conflictMergeModule, conflictDraftModule] = await Promise.all([
         import("./auth-service.js"),
         import("./data-service.js"),
-        import("./recovery-flow.mjs")
+        import("./recovery-flow.mjs"),
+        import("./conflict-merge.mjs"),
+        import("./conflict-draft.mjs")
       ]);
       authApi = authModule;
       dataApi = dataModule.dataService;
       recoveryApi = recoveryModule;
+      conflictMergeApi = conflictMergeModule;
+      conflictDraftApi = conflictDraftModule;
       if (signInButton) {
         signInButton.hidden = false;
         signInButton.disabled = false;
@@ -264,15 +274,45 @@
     if (retryButton) retryButton.hidden = true;
     setStatus("Loading your private learning data…", false, true);
     try {
-      const initialState = await recoveryApi.loadAccountForRecovery(user.uid, user, dataApi);
+      let initialState = await recoveryApi.loadAccountForRecovery(user.uid, user, dataApi);
       const hasCloudData = initialState.__hasCloudData === true;
       const needsCloudInitialization = initialState.__needsCloudInitialization === true;
       delete initialState.__hasCloudData;
       delete initialState.__needsCloudInitialization;
+      let cloudBaselineState = JSON.parse(JSON.stringify(initialState));
+      let hasPendingConflictDraft = false;
+      try {
+        const recoveryRecord = await conflictDraftApi.getConflictRecovery(user.uid);
+        window.AURALEARN_CONFLICT_RECOVERY = recoveryRecord || null;
+        if (recoveryRecord?.pending) {
+          const pending = recoveryRecord.pending;
+          if (pending.uid !== user.uid || !pending.base || !pending.local) {
+            throw new Error("The saved conflict draft does not match the signed-in account.");
+          }
+          const recovered = conflictMergeApi.mergeConflictState(
+            pending.base,
+            pending.local,
+            initialState
+          );
+          initialState = recovered.state;
+          window.AURALEARN_RECOVERY_CONFLICTS = recovered.conflicts;
+          hasPendingConflictDraft = true;
+        }
+      } catch (recoveryError) {
+        console.error("AuraLearn could not read its saved conflict draft:", recoveryError);
+        window.AURALEARN_CONFLICT_RECOVERY_ERROR = recoveryError.message;
+        setStatus(
+          `Your cloud account loaded, but a saved local recovery draft could not be checked: ${recoveryError.message}`,
+          true,
+          true
+        );
+      }
+      window.AURALEARN_CLOUD_BASELINE_STATE = cloudBaselineState;
       window.AURALEARN_INITIAL_STATE = initialState;
       window.AURALEARN_INITIAL_CLOUD_DATA = hasCloudData;
-      window.AURALEARN_INITIAL_SAVE_REQUIRED = !hasCloudData || needsCloudInitialization;
-      if (!hasCloudData) {
+      window.AURALEARN_INITIAL_SAVE_REQUIRED =
+        !hasCloudData || needsCloudInitialization || hasPendingConflictDraft;
+      if (!hasCloudData && !hasPendingConflictDraft) {
         const legacyKey = "auralearn_v34_state";
         const migratedUidKey = "auralearn_v34_legacy_owner_uid";
         const legacyRaw = window.localStorage.getItem(legacyKey);

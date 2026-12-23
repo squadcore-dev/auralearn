@@ -60,12 +60,18 @@ const STORAGE_KEY = "auralearn_v34_state";
 const TEST_MODE = new URL(window.location.href).searchParams.get("auratest") === "1";
 let realtimeStateApi = null;
 let realtimeChangeBuffer = null;
+let conflictMergeApi = null;
+let conflictDraftApi = null;
 const realtimeStateReady = Promise.all([
   import("./auth/realtime-state.mjs"),
-  import("./auth/realtime-buffer.mjs")
-]).then(([stateModule, bufferModule]) => {
+  import("./auth/realtime-buffer.mjs"),
+  import("./auth/conflict-merge.mjs"),
+  import("./auth/conflict-draft.mjs")
+]).then(([stateModule, bufferModule, mergeModule, draftModule]) => {
   realtimeStateApi = stateModule;
   realtimeChangeBuffer = bufferModule.createRealtimeChangeBuffer();
+  conflictMergeApi = mergeModule;
+  conflictDraftApi = draftModule;
   return stateModule;
 });
 const initialSavePolicyReady = import("./auth/initial-save-policy.mjs");
@@ -329,6 +335,17 @@ state.evidenceLog = Array.isArray(activeStudent.evidenceLog) ? activeStudent.evi
 activeStudent.evidenceLog = state.evidenceLog;
 activeStudent.xpLog = state.xpLog;
 
+function copyAppState(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+let cloudBaselineState = copyAppState(window.AURALEARN_CLOUD_BASELINE_STATE || state);
+let conflictArchiveEntries = Array.isArray(window.AURALEARN_RECOVERY_CONFLICTS)
+  ? [...window.AURALEARN_RECOVERY_CONFLICTS]
+  : [];
+let conflictBackupAvailable = Boolean(window.AURALEARN_CONFLICT_RECOVERY?.archive);
+let hasPendingConflictDraft = Boolean(window.AURALEARN_CONFLICT_RECOVERY?.pending);
+
 let apiKeys = readStoredJson(API_KEY_STORAGE, {
   openai: "",
   gemini: "",
@@ -382,7 +399,8 @@ let localEditGeneration = 0;
 let savedEditGeneration = 0;
 let realtimeDrainScheduled = false;
 let cloudWritesBlocked = false;
-let cloudConflictPending = false;
+let automaticConflictRetries = 0;
+let conflictRetryTimer = null;
 
 function setCloudSyncStatus(message, failed = false, allowRetry = failed) {
   const status = document.getElementById("cloudSyncStatus");
@@ -392,21 +410,32 @@ function setCloudSyncStatus(message, failed = false, allowRetry = failed) {
   const retryButton = document.getElementById("cloudSyncRetryBtn");
   if (retryButton) {
     retryButton.hidden = !failed || !allowRetry;
-    retryButton.textContent = cloudConflictPending ? "Reload latest data" : "Retry save";
+    retryButton.textContent = "Retry save";
   }
+  const backupButton = document.getElementById("cloudSyncBackupBtn");
+  if (backupButton) backupButton.hidden = !conflictBackupAvailable;
 }
 
 function showCloudSaveError(error) {
   if (error?.code === "sync/conflict") {
-    cloudConflictPending = true;
+    const willRetryAutomatically = automaticConflictRetries < 3;
     setCloudSyncStatus(
-      "A newer cloud version of your account is available. Reload to restore it; unsaved changes in this tab will be discarded.",
+      willRetryAutomatically
+        ? "Your changes are safe on this device. AuraLearn is retrying the sync."
+        : "Your changes are safe on this device. Use Retry save to try syncing again.",
       true,
       true
     );
+    if (willRetryAutomatically && conflictRetryTimer === null) {
+      const delay = 1000 * (2 ** automaticConflictRetries);
+      automaticConflictRetries += 1;
+      conflictRetryTimer = window.setTimeout(() => {
+        conflictRetryTimer = null;
+        void flushCloudSave().catch(showCloudSaveError);
+      }, delay);
+    }
     return;
   }
-  cloudConflictPending = false;
   setCloudSyncStatus(`Save failed: ${error.message}`, true);
 }
 
@@ -419,14 +448,6 @@ function queueCloudSave() {
   }
   if (cloudWritesBlocked) {
     setCloudSyncStatus("Cloud profile was deleted remotely. Sign out and recover the account before saving.", true, false);
-    return;
-  }
-  if (cloudConflictPending) {
-    setCloudSyncStatus(
-      "Reload the latest cloud data before continuing to save changes.",
-      true,
-      true
-    );
     return;
   }
   localEditGeneration += 1;
@@ -456,19 +477,116 @@ function flushCloudSave() {
   cloudSavePromise = cloudSavePromise.catch(() => {}).then(async () => {
     while (cloudSaveRequested) {
       cloudSaveRequested = false;
-      const savingGeneration = localEditGeneration;
       setCloudSyncStatus("Saving securely…");
-      await window.auralearnData.saveAppState(uid, state);
-      savedEditGeneration = Math.max(savedEditGeneration, savingGeneration);
+      await saveCloudStateWithConflictRecovery(uid);
       if (window.AURALEARN_IMPORT_LEGACY) {
         window.localStorage.setItem("auralearn_v34_legacy_owner_uid", uid);
         window.AURALEARN_IMPORT_LEGACY = false;
       }
     }
-    setCloudSyncStatus("All changes saved");
+    setCloudSyncStatus(conflictBackupAvailable
+      ? "Changes synced. A backup of simultaneous edits is available on this device."
+      : "All changes saved");
     scheduleRealtimeDrain();
   });
   return cloudSavePromise;
+}
+
+function addConflictEntries(entries) {
+  const byPath = new Map(conflictArchiveEntries.map((entry) => [entry.path, entry]));
+  for (const entry of entries) byPath.set(entry.path, entry);
+  conflictArchiveEntries = [...byPath.values()];
+}
+
+async function saveCloudStateWithConflictRecovery(uid) {
+  await realtimeStateReady;
+  const maximumAttempts = 3;
+  let lastConflict = null;
+
+  for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
+    const savingGeneration = localEditGeneration;
+    const saveSnapshot = copyAppState(state);
+    try {
+      await window.auralearnData.saveAppState(uid, saveSnapshot);
+      savedEditGeneration = Math.max(savedEditGeneration, savingGeneration);
+      cloudBaselineState = copyAppState(saveSnapshot);
+      await finalizeConflictRecovery(uid);
+      automaticConflictRetries = 0;
+      return;
+    } catch (error) {
+      if (error?.code !== "sync/conflict") throw error;
+      lastConflict = error;
+
+      const localBeforeFetch = copyAppState(state);
+      await conflictDraftApi.savePendingConflictDraft(uid, {
+        uid,
+        base: cloudBaselineState,
+        local: localBeforeFetch,
+        savedAt: new Date().toISOString()
+      });
+      hasPendingConflictDraft = true;
+      const remoteState = await window.auralearnData.loadAppState(
+        uid,
+        window.auralearnAuth || {}
+      );
+      delete remoteState.__hasCloudData;
+      delete remoteState.__needsCloudInitialization;
+
+      const latestLocalState = copyAppState(state);
+      const merged = conflictMergeApi.mergeConflictState(
+        cloudBaselineState,
+        latestLocalState,
+        remoteState
+      );
+      hasPendingConflictDraft = true;
+      cloudBaselineState = copyAppState(remoteState);
+      Object.keys(state).forEach((key) => {
+        if (!Object.hasOwn(merged.state, key)) delete state[key];
+      });
+      Object.assign(state, merged.state);
+      syncActiveStudentReferences();
+      addConflictEntries(merged.conflicts);
+      localEditGeneration += 1;
+      renderAll();
+      await conflictDraftApi.savePendingConflictDraft(uid, {
+        uid,
+        base: remoteState,
+        local: merged.state,
+        savedAt: new Date().toISOString()
+      });
+      if (attempt < maximumAttempts - 1) {
+        setCloudSyncStatus("New cloud changes were merged safely. Syncing your updates…");
+      }
+    }
+  }
+
+  throw lastConflict || new Error("Cloud synchronization could not complete after conflict recovery.");
+}
+
+async function finalizeConflictRecovery(uid) {
+  if (!conflictDraftApi || (!hasPendingConflictDraft && !conflictArchiveEntries.length)) return;
+  if (conflictArchiveEntries.length) {
+    const archive = {
+      savedAt: new Date().toISOString(),
+      conflicts: conflictArchiveEntries
+    };
+    await conflictDraftApi.saveConflictArchive(uid, archive);
+    conflictArchiveEntries = [];
+    window.AURALEARN_CONFLICT_RECOVERY = {
+      ...(window.AURALEARN_CONFLICT_RECOVERY || {}),
+      uid,
+      pending: null,
+      archive
+    };
+    conflictBackupAvailable = true;
+  }
+  await conflictDraftApi.clearPendingConflictDraft(uid);
+  hasPendingConflictDraft = false;
+  window.AURALEARN_CONFLICT_RECOVERY = {
+    ...(window.AURALEARN_CONFLICT_RECOVERY || {}),
+    uid,
+    pending: null
+  };
 }
 
 function hasPendingLocalEdits() {
@@ -597,16 +715,38 @@ function reportRealtimeError(error, message) {
 
 window.flushCloudSave = flushCloudSave;
 document.getElementById("cloudSyncRetryBtn")?.addEventListener("click", () => {
-  if (cloudConflictPending) {
-    const confirmed = window.confirm(
-      "Reload the latest saved data from your account? Unsaved changes in this tab will be lost."
-    );
-    if (confirmed) window.location.reload();
-    return;
+  automaticConflictRetries = 0;
+  if (conflictRetryTimer !== null) {
+    window.clearTimeout(conflictRetryTimer);
+    conflictRetryTimer = null;
   }
   void flushCloudSave().catch((error) => {
     showCloudSaveError(error);
   });
+});
+document.getElementById("cloudSyncBackupBtn")?.addEventListener("click", () => {
+  const archive = window.AURALEARN_CONFLICT_RECOVERY?.archive;
+  if (!archive) return;
+  const download = document.createElement("a");
+  const url = URL.createObjectURL(new Blob(
+    [JSON.stringify(archive, null, 2)],
+    { type: "application/json" }
+  ));
+  download.href = url;
+  download.download = "auralearn-conflict-backup.json";
+  document.body.appendChild(download);
+  download.click();
+  download.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+window.addEventListener("online", () => {
+  if (conflictRetryTimer !== null) {
+    window.clearTimeout(conflictRetryTimer);
+    conflictRetryTimer = null;
+  }
+  if (hasPendingLocalEdits()) {
+    void flushCloudSave().catch((error) => showCloudSaveError(error));
+  }
 });
 
 async function cleanupTestEnvironment() {
@@ -3579,6 +3719,13 @@ initLanguages();
 renderAll();
 if (!TEST_MODE && getCurrentAuthUid() && window.AURALEARN_INITIAL_CLOUD_DATA === true) {
   setCloudSyncStatus("Account data loaded. Changes sync after edits.", false, false);
+}
+if (!TEST_MODE && window.AURALEARN_CONFLICT_RECOVERY_ERROR) {
+  setCloudSyncStatus(
+    `Cloud data loaded, but a saved local recovery draft could not be checked: ${window.AURALEARN_CONFLICT_RECOVERY_ERROR}`,
+    true,
+    false
+  );
 }
 initialSavePolicyReady.then(({ shouldSaveInitialAppState }) => {
   const shouldSave = shouldSaveInitialAppState({

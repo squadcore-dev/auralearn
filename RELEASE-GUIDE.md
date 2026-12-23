@@ -64,7 +64,9 @@ firebase login
 firebase deploy --only firestore:indexes --project auralearn-49bd1
 ```
 
-AuraLearn uses Google popup sign-in first on all browsers; if the browser blocks the popup or it times out, the app falls back to redirect sign-in. The service worker adds `Cross-Origin-Opener-Policy: same-origin-allow-popups` to controlled page navigations for popup sign-in. On a first visit it reloads once after taking control; hosts that support response-header configuration should set the same header directly as well.
+AuraLearn uses Google redirect sign-in on Android and iOS/iPadOS, and popup sign-in on desktop (falling back to redirect only when the popup is blocked). The service worker adds `Cross-Origin-Opener-Policy: same-origin-allow-popups` to controlled page navigations for popup sign-in. On a first visit it reloads once after taking control; hosts that support response-header configuration should set the same header directly as well.
+
+**Mobile redirect compatibility must be verified for the deployed host.** The current web config uses `auralearn-49bd1.firebaseapp.com` as `authDomain`, while this guide documents GitHub Pages as the production host. Browsers that block third-party storage can interrupt Firebase redirect sign-in in this cross-domain setup. Before relying on phone sign-in, either host the app on the matching Firebase Hosting `firebaseapp.com` origin or configure one of Firebase's documented redirect mitigations for the actual host (such as a same-origin auth proxy); then verify Google OAuth redirect URIs, Firebase Authorized domains, and real Safari/Chrome devices. Adding a hostname to Authorized domains alone does not resolve third-party-storage restrictions.
 
 ### Firebase code layout
 

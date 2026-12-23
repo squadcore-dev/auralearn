@@ -465,13 +465,15 @@ function t(key, values) {
   const keys = UI_COPY_KEYS;
   const selected = UI_COPY[state.language] || UI_COPY.en;
   const index = keys.indexOf(key);
-  const extra = UI_EXTRA_COPY[state.language] || UI_EXTRA_COPY.en;
+  const formIndex = UI_FORM_KEYS.indexOf(key);
+  const extra = UI_EXTRA_COPY[state.language];
   const unitLabels = UI_UNIT_LABELS[state.language];
   const greetingLabels = UI_GREETING_LABELS[state.language];
   const greetingIndex = { greetingMorning: 0, greetingAfternoon: 1, greetingEvening: 2, learner: 3 }[key];
   let text = greetingLabels && greetingIndex !== undefined ? greetingLabels[greetingIndex] : undefined;
   if (!text) text = unitLabels && unitLabels[key];
-  if (!text) text = index >= 0 ? selected[index] || UI_COPY.en[index] : extra[key];
+  if (!text) text = index >= 0 ? selected[index] || UI_COPY.en[index] : extra && extra[key];
+  if (!text && formIndex >= 0) text = UI_FORM_COPY[state.language] && UI_FORM_COPY[state.language][formIndex];
   if (!text && index < 0) text = UI_EXTRA_COPY.en[key];
   if (!text) text = key;
   return String(text).replace(/\{(\w+)\}/g, (_, name) => values && values[name] != null ? values[name] : `{${name}}`);

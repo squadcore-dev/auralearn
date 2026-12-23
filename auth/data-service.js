@@ -10,8 +10,6 @@ import {
   query,
   runTransaction,
   serverTimestamp,
-  setDoc,
-  updateDoc,
   where
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 import { auth, db } from "../firebase.js";
@@ -31,6 +29,8 @@ const MAX_MESSAGES_PER_SESSION = 20;
 const writeSignatures = new Map();
 const knownDocuments = new Set();
 const documentRevisions = new Map();
+const documentWriteQueues = new Map();
+const queuedWriteRevisions = new Map();
 const knownSessions = new Set();
 const knownMessages = new Set();
 const knownConcepts = new Map();
@@ -55,6 +55,49 @@ function requireUid(uid) {
     throw new Error("Authentication required: data access is restricted to the signed-in account.");
   }
   return actualUid;
+}
+
+function serializeDocumentWrite(cacheKey, write) {
+  const previous = documentWriteQueues.get(cacheKey) || Promise.resolve();
+  const queued = previous.catch(() => {}).then(write);
+  documentWriteQueues.set(cacheKey, queued);
+  return queued.finally(() => {
+    if (documentWriteQueues.get(cacheKey) === queued) {
+      documentWriteQueues.delete(cacheKey);
+    }
+  });
+}
+
+function sameRevision(left, right) {
+  if (left === right) return true;
+  if (!left || !right || left.fingerprint !== right.fingerprint) return false;
+  const leftTime = left.updatedAt ?? null;
+  const rightTime = right.updatedAt ?? null;
+  if (leftTime === rightTime) return true;
+  if (leftTime == null || rightTime == null) return false;
+  if (
+    typeof leftTime.seconds === "number" &&
+    typeof leftTime.nanoseconds === "number" &&
+    typeof rightTime.seconds === "number" &&
+    typeof rightTime.nanoseconds === "number"
+  ) {
+    return leftTime.seconds === rightTime.seconds &&
+      leftTime.nanoseconds === rightTime.nanoseconds;
+  }
+  return false;
+}
+
+function getQueuedWriteBaseline(cacheKey, revisionAtCall, isNewAtCall) {
+  const currentRevision = documentRevisions.get(cacheKey) ?? null;
+  const unchangedSinceCall = sameRevision(currentRevision, revisionAtCall);
+  const followsQueuedWrite = queuedWriteRevisions.has(cacheKey) &&
+    sameRevision(currentRevision, queuedWriteRevisions.get(cacheKey));
+  // Only rebase across this queue's writes; keep external changes on the caller's stale baseline.
+  const cacheIsSafeToUse = unchangedSinceCall || followsQueuedWrite;
+  return {
+    expectedRevision: cacheIsSafeToUse ? currentRevision : revisionAtCall,
+    expectMissing: cacheIsSafeToUse ? !knownDocuments.has(cacheKey) : isNewAtCall
+  };
 }
 
 function userDoc(uid, ...parts) {
@@ -193,28 +236,34 @@ const revisionCache = {
   writeSignatures
 };
 
-async function setIfChanged(ref, cacheKey, payload, isNew) {
-  const nextSignature = signature(payload);
-  if (writeSignatures.get(cacheKey) === nextSignature) return;
-  if (!isNew && !documentRevisions.has(cacheKey)) {
-    throw new Error("Cloud data revision is unavailable. Reload the latest data before saving.");
-  }
-  await versionedDocumentWriter.commit({
-    uid: cacheKey.split(":")[1],
-    ref,
-    cacheKey,
-    operation: "set",
-    expectMissing: isNew,
-    expectedRevision: documentRevisions.get(cacheKey) ?? null,
-    merge: true,
-    confirmationPayload: payload,
-    signatureAfterWrite: nextSignature,
-    cache: revisionCache,
-    payload: (snapshot) => ({
-      ...payload,
-      ...(!snapshot.exists() ? { createdAt: serverTimestamp() } : {}),
-      updatedAt: serverTimestamp()
-    })
+function setIfChanged(ref, cacheKey, payload, isNewAtCall) {
+  const revisionAtCall = documentRevisions.get(cacheKey) ?? null;
+  return serializeDocumentWrite(cacheKey, async () => {
+    const nextSignature = signature(payload);
+    if (writeSignatures.get(cacheKey) === nextSignature) return;
+    const { expectedRevision, expectMissing } =
+      getQueuedWriteBaseline(cacheKey, revisionAtCall, isNewAtCall);
+    if (!expectMissing && !expectedRevision) {
+      throw new Error("Cloud data revision is unavailable. Reload the latest data before saving.");
+    }
+    await versionedDocumentWriter.commit({
+      uid: cacheKey.split(":")[1],
+      ref,
+      cacheKey,
+      operation: "set",
+      expectMissing,
+      expectedRevision,
+      merge: true,
+      confirmationPayload: payload,
+      signatureAfterWrite: nextSignature,
+      cache: revisionCache,
+      payload: (snapshot) => ({
+        ...payload,
+        ...(!snapshot.exists() ? { createdAt: serverTimestamp() } : {}),
+        updatedAt: serverTimestamp()
+      })
+    });
+    queuedWriteRevisions.set(cacheKey, documentRevisions.get(cacheKey) ?? null);
   });
 }
 
@@ -241,7 +290,14 @@ function clearUserSyncCache(uid) {
     `message:${uid}:`,
     `user:${uid}`
   ];
-  for (const cache of [writeSignatures, documentRevisions, knownDocuments, knownSessions, knownMessages]) {
+  for (const cache of [
+    writeSignatures,
+    documentRevisions,
+    knownDocuments,
+    queuedWriteRevisions,
+    knownSessions,
+    knownMessages
+  ]) {
     for (const key of cache.keys()) {
       if (prefixes.some((prefix) => key.startsWith(prefix))) cache.delete(key);
     }
@@ -255,6 +311,7 @@ function clearUserSyncCache(uid) {
 
 function removeRealtimeCache(uid, event) {
   const key = realtimeCacheKey(uid, event);
+  queuedWriteRevisions.delete(key);
   for (const cache of [writeSignatures, documentRevisions, knownDocuments, knownSessions, knownMessages]) {
     cache.delete(key);
   }
@@ -286,11 +343,12 @@ function removeRealtimeCache(uid, event) {
 }
 
 function cacheAcceptedRealtimeChange(uid, event) {
+  const key = realtimeCacheKey(uid, event);
+  queuedWriteRevisions.delete(key);
   if (event.changeType === "removed") {
     removeRealtimeCache(uid, event);
     return;
   }
-  const key = realtimeCacheKey(uid, event);
   knownDocuments.add(key);
   documentRevisions.set(key, event.revision);
   writeSignatures.set(key, signature(realtimeWriteSignature(event)));
@@ -349,59 +407,72 @@ async function getRevisionForWrite(ref, cacheKey) {
 }
 
 async function updateIfCurrent(ref, cacheKey, patch) {
-  const expectedRevision = await getRevisionForWrite(ref, cacheKey);
-  if (!knownDocuments.has(cacheKey)) throw new Error("Cloud document was not found.");
-  await versionedDocumentWriter.commit({
-    uid: cacheKey.split(":")[1],
-    ref,
-    cacheKey,
-    operation: "update",
-    expectedRevision,
-    confirmationPayload: patch,
-    signatureAfterWrite: null,
-    cache: revisionCache,
-    payload: { ...patch, updatedAt: serverTimestamp() }
+  const revisionAtCall = await getRevisionForWrite(ref, cacheKey);
+  const knownAtCall = knownDocuments.has(cacheKey);
+  return serializeDocumentWrite(cacheKey, async () => {
+    const { expectedRevision, expectMissing } =
+      getQueuedWriteBaseline(cacheKey, revisionAtCall, !knownAtCall);
+    if (expectMissing) throw new Error("Cloud document was not found.");
+    await versionedDocumentWriter.commit({
+      uid: cacheKey.split(":")[1],
+      ref,
+      cacheKey,
+      operation: "update",
+      expectedRevision,
+      confirmationPayload: patch,
+      signatureAfterWrite: null,
+      cache: revisionCache,
+      payload: { ...patch, updatedAt: serverTimestamp() }
+    });
+    queuedWriteRevisions.set(cacheKey, documentRevisions.get(cacheKey) ?? null);
+    writeSignatures.delete(cacheKey);
   });
-  writeSignatures.delete(cacheKey);
 }
 
 async function deleteIfCurrent(ref, cacheKey) {
-  const expectedRevision = await getRevisionForWrite(ref, cacheKey);
-  if (!knownDocuments.has(cacheKey)) return false;
-  const deleted = await transactIfRevisionMatches({
-    db,
-    ref,
-    runTransaction,
-    operation: "delete",
-    expectedRevision
+  const revisionAtCall = await getRevisionForWrite(ref, cacheKey);
+  const knownAtCall = knownDocuments.has(cacheKey);
+  return serializeDocumentWrite(cacheKey, async () => {
+    const { expectedRevision, expectMissing } =
+      getQueuedWriteBaseline(cacheKey, revisionAtCall, !knownAtCall);
+    if (expectMissing) return false;
+    const deleted = await transactIfRevisionMatches({
+      db,
+      ref,
+      runTransaction,
+      operation: "delete",
+      expectedRevision
+    });
+    if (deleted) {
+      knownDocuments.delete(cacheKey);
+      documentRevisions.delete(cacheKey);
+      writeSignatures.delete(cacheKey);
+      queuedWriteRevisions.set(cacheKey, null);
+    }
+    return deleted;
   });
-  if (deleted) {
-    knownDocuments.delete(cacheKey);
-    documentRevisions.delete(cacheKey);
-    writeSignatures.delete(cacheKey);
-  }
-  return deleted;
 }
 
 async function ensureUserRecord(uid, authProfile) {
   requireUid(uid);
   const ref = userDoc(uid);
-  const existing = await getDoc(ref);
   const mutableFields = {
     email: boundedString(authProfile.email, 320),
     displayName: boundedString(authProfile.displayName, 120),
     photoURL: boundedString(authProfile.photoURL, 2048),
     lastLoginAt: serverTimestamp()
   };
-  if (existing.exists()) {
-    await updateDoc(ref, mutableFields);
-  } else {
-    await setDoc(ref, {
-      uid,
-      ...mutableFields,
-      createdAt: serverTimestamp()
-    });
-  }
+  await serializeDocumentWrite(`user:${uid}`, () =>
+    runTransaction(db, async (transaction) => {
+      const existing = await transaction.get(ref);
+      if (existing.exists()) transaction.update(ref, mutableFields);
+      else transaction.set(ref, {
+        uid,
+        ...mutableFields,
+        createdAt: serverTimestamp()
+      });
+    })
+  );
   knownDocuments.add(`user:${uid}`);
 }
 
@@ -1037,7 +1108,7 @@ async function saveAppState(uid, state) {
     }
   }
   const studentProfiles = (state.students || []).map(cleanStudent);
-  await Promise.all([
+  const initialWrites = await Promise.allSettled([
     saveProfile(uid, {
       activeStudentId: state.activeStudentId,
       students: studentProfiles,
@@ -1051,6 +1122,8 @@ async function saveAppState(uid, state) {
       contextSharing: state.contextSharing
     })
   ]);
+  const failedInitialWrite = initialWrites.find((result) => result.status === "rejected");
+  if (failedInitialWrite) throw failedInitialWrite.reason;
 
   for (const workspace of workspaces) {
     await saveWorkspace(uid, workspace);

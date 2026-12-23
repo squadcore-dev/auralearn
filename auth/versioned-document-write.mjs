@@ -12,6 +12,10 @@ function isPlainObject(value) {
 }
 
 function projectToExpectedShape(actual, expected) {
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual) || actual.length !== expected.length) return actual;
+    return expected.map((value, index) => projectToExpectedShape(actual[index], value));
+  }
   if (!isPlainObject(expected) || !isPlainObject(actual)) return actual;
   return Object.fromEntries(
     Object.entries(expected).map(([key, value]) => [
@@ -21,6 +25,35 @@ function projectToExpectedShape(actual, expected) {
   );
 }
 
+function valueType(value) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+function findMismatchDetails(actual, expected, signature, prefix = "") {
+  if (Array.isArray(actual) && Array.isArray(expected)) {
+    if (actual.length !== expected.length) {
+      return [{ path: prefix || "$", expectedType: "array", storedType: "array" }];
+    }
+    return expected.flatMap((value, index) =>
+      findMismatchDetails(actual[index], value, signature, `${prefix}[${index}]`)
+    );
+  }
+  if (isPlainObject(actual) && isPlainObject(expected)) {
+    return Object.entries(expected).flatMap(([key, value]) =>
+      findMismatchDetails(actual[key], value, signature, prefix ? `${prefix}.${key}` : key)
+    );
+  }
+  return signature(actual) === signature(expected)
+    ? []
+    : [{
+        path: prefix || "$",
+        expectedType: valueType(expected),
+        storedType: valueType(actual)
+      }];
+}
+
 function createWriteConfirmationError(ref, reason, cause) {
   const error = new Error(
     `Cloud write may have committed, but server confirmation failed for ${ref.path}. ` +
@@ -28,6 +61,15 @@ function createWriteConfirmationError(ref, reason, cause) {
   );
   error.code = "sync/write-committed-unconfirmed";
   error.cause = cause || new Error(reason);
+  return error;
+}
+
+function createPostCommitConflictError(ref) {
+  const error = new Error(
+    `Cloud data changed immediately after the write to ${ref.path}. ` +
+    "Reload the latest data before saving again."
+  );
+  error.code = "sync/conflict";
   return error;
 }
 
@@ -47,6 +89,95 @@ function createVersionedDocumentWriter({
     cache.knownDocuments.add(cacheKey);
     if (payloadSignature !== null) cache.writeSignatures.set(cacheKey, payloadSignature);
     else cache.writeSignatures.delete(cacheKey);
+  }
+
+  async function cacheServerState(cache, cacheKey, snapshot, expectedPayload) {
+    if (!snapshot.exists()) {
+      cache.documentRevisions.delete(cacheKey);
+      cache.knownDocuments.delete(cacheKey);
+      cache.writeSignatures.delete(cacheKey);
+      return;
+    }
+    const storedData = snapshot.data();
+    const storedPayload = projectToExpectedShape(
+      storedData,
+      comparablePayload(expectedPayload)
+    );
+    const revision = await createRevisionToken(storedData);
+    cacheWrite(cache, cacheKey, snapshot, revision, signature(storedPayload));
+  }
+
+  async function confirmAlreadyCurrent({
+    ref,
+    cacheKey,
+    cache,
+    confirmationPayload,
+    signatureAfterWrite
+  }) {
+    let snapshot;
+    try {
+      snapshot = await getDocFromServer(ref);
+    } catch (error) {
+      report({
+        path: ref.path,
+        transactionOutcome: "conflict-unverified",
+        snapshotExists: null,
+        fromCache: null,
+        errorCode: error?.code || "unknown"
+      }, "warn");
+      return false;
+    }
+
+    if (snapshot.metadata?.fromCache === true) {
+      report({
+        path: ref.path,
+        transactionOutcome: "conflict-unverified",
+        snapshotExists: snapshot.exists(),
+        fromCache: true,
+        errorCode: "sync/non-authoritative-confirmation"
+      }, "warn");
+      return false;
+    }
+
+    const comparable = comparablePayload(confirmationPayload);
+    const storedData = snapshot.exists() ? snapshot.data() : null;
+    const storedPayload = storedData
+      ? projectToExpectedShape(storedData, comparable)
+      : null;
+    if (!storedData || signature(storedPayload) !== signature(comparable)) {
+      const mismatchDetails = storedData
+        ? findMismatchDetails(storedPayload, comparable, signature)
+        : [];
+      report({
+        path: ref.path,
+        transactionOutcome: "revision-conflict",
+        snapshotExists: snapshot.exists(),
+        fromCache: snapshot.metadata?.fromCache ?? null,
+        errorCode: "sync/conflict",
+        mismatchFields: storedData
+          ? mismatchDetails.map(({ path }) => path)
+          : Object.keys(comparable),
+        mismatchDetails
+      }, "warn");
+      return false;
+    }
+
+    const revision = await createRevisionToken(storedData);
+    cacheWrite(
+      cache,
+      cacheKey,
+      snapshot,
+      revision,
+      signatureAfterWrite === null ? null : signature(storedPayload)
+    );
+    report({
+      path: ref.path,
+      transactionOutcome: "already-current-after-conflict",
+      snapshotExists: true,
+      fromCache: snapshot.metadata?.fromCache ?? null,
+      errorCode: null
+    });
+    return true;
   }
 
   function report(details, level = "info") {
@@ -80,6 +211,21 @@ function createVersionedDocumentWriter({
       throw createWriteConfirmationError(ref, "server read unavailable", error);
     }
 
+    if (snapshot.metadata?.fromCache === true) {
+      report({
+        path: ref.path,
+        transactionOutcome: "previously-committed",
+        snapshotExists: snapshot.exists(),
+        fromCache: true,
+        errorCode: "sync/non-authoritative-confirmation"
+      }, "warn");
+      throw createWriteConfirmationError(
+        ref,
+        "server confirmation returned a cached snapshot",
+        new Error("A cached snapshot cannot confirm a committed cloud write.")
+      );
+    }
+
     report({
       path: ref.path,
       transactionOutcome: "reconciled",
@@ -94,11 +240,27 @@ function createVersionedDocumentWriter({
       ? projectToExpectedShape(storedData, previousPayload)
       : null;
     if (!storedData || signature(storedPayload) !== signature(previousPayload)) {
-      throw createWriteConfirmationError(
-        ref,
-        "the server document does not match the transaction payload",
-        new Error("Cloud state differs from the write awaiting confirmation.")
-      );
+      const mismatchDetails = storedData
+        ? findMismatchDetails(storedPayload, previousPayload, signature)
+        : [];
+      report({
+        path: ref.path,
+        transactionOutcome: "reconciled-conflict",
+        snapshotExists: snapshot.exists(),
+        fromCache: snapshot.metadata?.fromCache ?? null,
+        errorCode: "sync/conflict",
+        mismatchFields: storedData
+          ? mismatchDetails.map(({ path }) => path)
+          : Object.keys(previousPayload),
+        mismatchDetails
+      }, "warn");
+      try {
+        await cacheServerState(cache, cacheKey, snapshot, previousPayload);
+      } catch (error) {
+        throw createWriteConfirmationError(ref, "the latest server revision could not be cached", error);
+      }
+      pendingConfirmations.delete(pendingKey);
+      throw createPostCommitConflictError(ref);
     }
 
     const revision = await createRevisionToken(storedData);
@@ -151,6 +313,15 @@ function createVersionedDocumentWriter({
         payload
       });
     } catch (error) {
+      if (error?.code === "sync/conflict" && await confirmAlreadyCurrent({
+        ref,
+        cacheKey,
+        cache,
+        confirmationPayload,
+        signatureAfterWrite
+      })) {
+        return { recovered: true };
+      }
       report({
         path: ref.path,
         transactionOutcome: "failed",
@@ -188,6 +359,26 @@ function createVersionedDocumentWriter({
       throw createWriteConfirmationError(ref, "server read unavailable", error);
     }
 
+    if (snapshot.metadata?.fromCache === true) {
+      pendingConfirmations.set(`${uid}:${cacheKey}`, {
+        payload: confirmationPayload,
+        operationSignature,
+        cacheSignature: signatureAfterWrite
+      });
+      report({
+        path: ref.path,
+        transactionOutcome: "committed",
+        snapshotExists: snapshot.exists(),
+        fromCache: true,
+        errorCode: "sync/non-authoritative-confirmation"
+      }, "warn");
+      throw createWriteConfirmationError(
+        ref,
+        "server confirmation returned a cached snapshot",
+        new Error("A cached snapshot cannot confirm a committed cloud write.")
+      );
+    }
+
     report({
       path: ref.path,
       transactionOutcome: "committed",
@@ -202,16 +393,31 @@ function createVersionedDocumentWriter({
       ? projectToExpectedShape(storedData, comparable)
       : null;
     if (!storedData || signature(storedPayload) !== signature(comparable)) {
-      pendingConfirmations.set(`${uid}:${cacheKey}`, {
-        payload: confirmationPayload,
-        operationSignature,
-        cacheSignature: signatureAfterWrite
-      });
-      throw createWriteConfirmationError(
-        ref,
-        "the server document does not match the transaction payload",
-        new Error("Cloud state could not be matched to the transaction payload.")
-      );
+      const mismatchDetails = storedData
+        ? findMismatchDetails(storedPayload, comparable, signature)
+        : [];
+      report({
+        path: ref.path,
+        transactionOutcome: "committed-but-superseded",
+        snapshotExists: snapshot.exists(),
+        fromCache: snapshot.metadata?.fromCache ?? null,
+        errorCode: "sync/conflict",
+        mismatchFields: storedData
+          ? mismatchDetails.map(({ path }) => path)
+          : Object.keys(comparable),
+        mismatchDetails
+      }, "warn");
+      try {
+        await cacheServerState(cache, cacheKey, snapshot, confirmationPayload);
+      } catch (error) {
+        pendingConfirmations.set(`${uid}:${cacheKey}`, {
+          payload: confirmationPayload,
+          operationSignature,
+          cacheSignature: signatureAfterWrite
+        });
+        throw createWriteConfirmationError(ref, "the latest server revision could not be cached", error);
+      }
+      throw createPostCommitConflictError(ref);
     }
 
     const revision = await createRevisionToken(storedData);
