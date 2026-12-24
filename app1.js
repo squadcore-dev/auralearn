@@ -356,6 +356,7 @@ let apiKeys = readStoredJson(API_KEY_STORAGE, {
 let isAiThinking = false;
 let isClearingChat = false;
 let chatAttachments = [];
+let learningRewardTimer = null;
 
 function saveState() {
   activeStudent = state.students.find((student) => student.id === state.activeStudentId) || activeStudent;
@@ -989,7 +990,11 @@ function renderProgressSidebar() {
 
 function renderDashboard() {
   const allConcepts = state.subjects.flatMap((subject) =>
-    (subject.concepts || []).map((concept) => ({ ...concept, subjectName: subject.name }))
+    (subject.concepts || []).map((concept) => ({
+      ...concept,
+      subjectId: subject.id,
+      subjectName: subject.name
+    }))
   );
   const activeSubject = getActiveSubject();
   const evidenceCounts = [0, 0, 0, 0, 0];
@@ -1015,6 +1020,15 @@ function renderDashboard() {
 
   setText("dashboardGreeting", tr(greetingKey));
   setText("dashboardStudent", displayName || tr("learner"));
+  const hasCourses = state.subjects.length > 0;
+  const firstCourseGuide = document.getElementById("firstCourseGuide");
+  if (firstCourseGuide) firstCourseGuide.hidden = hasCourses;
+  const startActionLabel = document.getElementById("dashboardStartActionLabel");
+  if (startActionLabel) {
+    const actionKey = hasCourses ? "startSession" : "addCourse";
+    startActionLabel.dataset.i18n = actionKey;
+    startActionLabel.textContent = tr(actionKey);
+  }
   setText(
     "dashboardDate",
     now.toLocaleDateString(state.language || "en", { weekday: "long", month: "long", day: "numeric" }).toUpperCase()
@@ -1033,18 +1047,56 @@ function renderDashboard() {
   );
   setText("mobileProfileName", displayName || tr("learner"));
 
-  const maxEvidenceCount = Math.max(1, ...evidenceCounts);
   const chartEl = document.getElementById("evidenceChart");
   if (chartEl) {
-    chartEl.innerHTML = evidenceCounts.map((count, level) => `
-      <div class="evidence-column">
-        <span class="evidence-count">${count}</span>
-        <div class="evidence-bar-track">
-          <div class="evidence-bar level-${level}" style="height:${count ? Math.max(8, (count / maxEvidenceCount) * 100) : 0}%"></div>
-        </div>
-        <span class="evidence-label">Level ${level}</span>
+    const levelPath = evidenceCounts.map((count, level) => `
+      <div class="evidence-level-step level-${level}" aria-hidden="true">
+        <span class="evidence-level-marker"></span>
+        <span class="evidence-level-name">L${level}</span>
+        <span class="evidence-level-count">${count}</span>
       </div>
     `).join("");
+    const conceptNodes = allConcepts.map((concept) => {
+      const level = Math.max(0, Math.min(4, Number(concept.evidenceLevel) || 0));
+      const label = `${concept.name}, ${concept.subjectName}, L${level}, ${tr("continueSession")}`;
+      return `
+        <button type="button" class="evidence-node level-${level}${concept.subjectId === activeSubject.id ? " is-active" : ""}"
+          data-evidence-subject-id="${escapeHtml(concept.subjectId)}"
+          aria-label="${escapeHtml(label)}"
+          title="${escapeHtml(`${concept.subjectName} · L${level}`)}">
+          <span class="evidence-node-marker" aria-hidden="true"></span>
+          <span class="evidence-node-name">${escapeHtml(concept.name)}</span>
+          <span class="evidence-node-level">L${level}</span>
+        </button>
+      `;
+    }).join("");
+
+    chartEl.innerHTML = `
+      <div class="evidence-level-path" aria-hidden="true">${levelPath}</div>
+      <div class="evidence-map-nodes" role="group" aria-label="${escapeHtml(tr("conceptEvidence"))}">
+        ${conceptNodes || `<p class="empty-state">${tr("notTracked")}</p>`}
+      </div>
+    `;
+    chartEl.onclick = (event) => {
+      const node = event.target.closest("[data-evidence-subject-id]");
+      if (!node) return;
+      const subject = state.subjects.find((item) => item.id === node.dataset.evidenceSubjectId);
+      if (!subject) return;
+
+      const previousSubject = getActiveSubject();
+      if (previousSubject.id !== subject.id) {
+        if (hasUnsummarizedSessionTurns(previousSubject)) {
+          void concludeStudySession({ subject: previousSubject, student: activeStudent, quiet: true });
+        }
+        if (getActiveAssessment(previousSubject).status === "active") {
+          interruptSummativeAssessment(previousSubject, "course changed");
+        }
+      }
+      state.activeSubjectId = subject.id;
+      saveState();
+      renderAll();
+      setActiveView("tutor");
+    };
   }
 
   const courseListEl = document.getElementById("dashboardCourseList");
@@ -1674,6 +1726,75 @@ function applyProgressProposal(subj, proposal, userTurnId, userText = "", assess
   return true;
 }
 
+function hideLearningReward() {
+  const reward = document.getElementById("learningReward");
+  if (!reward) return;
+  if (learningRewardTimer !== null) window.clearTimeout(learningRewardTimer);
+  learningRewardTimer = null;
+  reward.classList.remove("is-visible");
+  window.setTimeout(() => {
+    if (!reward.classList.contains("is-visible")) reward.hidden = true;
+  }, 220);
+}
+
+function showLearningReward({ xp, concept, fromEvidenceLevel, toEvidenceLevel, previousAdaptiveLevel, adaptiveLevel }) {
+  const reward = document.getElementById("learningReward");
+  const robot = document.getElementById("learningRewardRobot");
+  const title = document.getElementById("learningRewardTitle");
+  const xpValue = document.getElementById("learningRewardXp");
+  const conceptValue = document.getElementById("learningRewardConcept");
+  const evidenceValue = document.getElementById("learningRewardEvidence");
+  const stageValue = document.getElementById("learningRewardStage");
+  const progress = document.getElementById("learningRewardProgress");
+  const progressBar = document.getElementById("learningRewardProgressBar");
+  const dismissButton = document.getElementById("learningRewardDismiss");
+  if (!reward || !robot || !title || !xpValue || !conceptValue || !evidenceValue || !stageValue || !progress || !progressBar || !dismissButton) {
+    console.error("AuraLearn learning reward markup is incomplete.");
+    return;
+  }
+
+  const level = (value) => Math.min(4, Math.max(0, Math.round(Number(value) || 0)));
+  const previousLevel = level(fromEvidenceLevel);
+  const currentLevel = level(toEvidenceLevel);
+  const earnedXp = Math.max(0, Math.floor(Number(xp) || 0));
+  const adaptiveLevels = ["beginner", "developing", "proficient", "advanced"];
+  const adaptiveAdvance = adaptiveLevels.indexOf(adaptiveLevel) > adaptiveLevels.indexOf(previousAdaptiveLevel);
+  if (earnedXp === 0 && currentLevel <= previousLevel && !adaptiveAdvance) return;
+
+  title.textContent = earnedXp > 0
+    ? tr("learningPoints")
+    : adaptiveAdvance
+      ? tr(`aiLevel_${adaptiveLevel}`)
+      : tr("conceptEvidence");
+  xpValue.textContent = `+${earnedXp} XP`;
+  xpValue.hidden = earnedXp === 0;
+  conceptValue.textContent = String(concept || "");
+  evidenceValue.textContent = `${tr("evidenceLevels")} · L${previousLevel} → L${currentLevel}`;
+  stageValue.textContent = adaptiveAdvance
+    ? `${tr("continueLearning")}: ${tr(`aiLevel_${previousAdaptiveLevel}`)} → ${tr(`aiLevel_${adaptiveLevel}`)}`
+    : "";
+  stageValue.hidden = !adaptiveAdvance;
+  progress.setAttribute("aria-label", tr("evidenceLevels"));
+  progress.setAttribute("aria-valuenow", String(currentLevel));
+  progress.removeAttribute("aria-valuetext");
+  progressBar.style.width = `${(currentLevel / 4) * 100}%`;
+  dismissButton.setAttribute("aria-label", tr("dismissProgress"));
+  dismissButton.title = tr("dismissProgress");
+  robot.src = adaptiveAdvance
+    ? "./assets/robots/robot-progress.png"
+    : earnedXp > 0
+      ? "./assets/robots/robot-celebrate.png"
+      : "./assets/robots/robot-guide.png";
+
+  if (learningRewardTimer !== null) window.clearTimeout(learningRewardTimer);
+  reward.hidden = false;
+  reward.classList.remove("is-visible");
+  window.requestAnimationFrame(() => reward.classList.add("is-visible"));
+  learningRewardTimer = window.setTimeout(hideLearningReward, 8000);
+}
+
+document.getElementById("learningRewardDismiss")?.addEventListener("click", hideLearningReward);
+
 async function fetchWithTimeout(url, options = {}, timeoutMs = 45000) {
   let lastError;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1951,6 +2072,12 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
     };
 
     if (parsedReply.proposal) {
+      const conceptName = String(parsedReply.proposal.concept || "").trim();
+      const priorConcept = (Array.isArray(subj.concepts) ? subj.concepts : []).find(
+        (concept) => String(concept?.name || "").trim().toLocaleLowerCase() === conceptName.toLocaleLowerCase()
+      );
+      const previousEvidenceLevel = Number(priorConcept?.evidenceLevel) || 0;
+      const previousAdaptiveLevel = state.adaptiveLevel;
       aiMessage.progressApplied = applyProgressProposal(
         subj,
         parsedReply.proposal,
@@ -1959,6 +2086,21 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
         getActiveAssessment(subj)
       );
       if (!aiMessage.progressApplied) aiMessage.progressProposalError = true;
+      else {
+        const evidenceLevel = Number(parsedReply.proposal.evidenceLevel) || 0;
+        const adaptiveLevels = ["beginner", "developing", "proficient", "advanced"];
+        const adaptiveAdvanced = adaptiveLevels.indexOf(state.adaptiveLevel) > adaptiveLevels.indexOf(previousAdaptiveLevel);
+        if ((Number(parsedReply.proposal.xpDelta) || 0) > 0 || evidenceLevel > previousEvidenceLevel || adaptiveAdvanced) {
+          showLearningReward({
+            xp: parsedReply.proposal.xpDelta,
+            concept: conceptName,
+            fromEvidenceLevel: previousEvidenceLevel,
+            toEvidenceLevel: evidenceLevel,
+            previousAdaptiveLevel,
+            adaptiveLevel: state.adaptiveLevel
+          });
+        }
+      }
     }
     subj.messages.push(aiMessage);
   } catch (err) {
@@ -2449,6 +2591,7 @@ if (askTutorCodeBtn) {
 
 document.querySelectorAll(".tab").forEach((tabEl) => {
   tabEl.onclick = () => {
+    document.body.classList.toggle("tutor-view-active", tabEl.dataset.tab === "tutor");
     document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     tabEl.classList.add("active");
@@ -2472,6 +2615,7 @@ function closeSidebar() {
 
 function setActiveView(view) {
   closeSidebar();
+  document.body.classList.toggle("tutor-view-active", view === "tutor");
   const dashboard = document.getElementById("dashboard");
   const workspace = document.querySelector(".workspace");
   document.querySelectorAll(".side-nav-link[data-view]").forEach((link) => {
@@ -2630,6 +2774,14 @@ if (manageStudentsBtn) {
     const errEl = document.getElementById("studentFormError");
     if (errEl) errEl.textContent = "";
     studentModal?.classList.add("open");
+  };
+}
+
+const firstCoursePlannerBtn = document.getElementById("firstCoursePlannerBtn");
+if (firstCoursePlannerBtn) {
+  firstCoursePlannerBtn.onclick = () => {
+    manageStudentsBtn?.click();
+    document.querySelector("#studentModal .onboarding-details")?.setAttribute("open", "");
   };
 }
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = "auralearn-v34-cache-v24";
+const CACHE_NAME = "auralearn-v34-cache-v26";
 const FILES = [
   "./",
   "./index.html",
@@ -32,7 +32,11 @@ const FILES = [
   "./auralearn-app-icon-500.png",
   "./auralearn-app-icon-180.png",
   "./auralearn-app-icon-192.png",
-  "./auralearn-app-icon-512.png"
+  "./auralearn-app-icon-512.png",
+  "./assets/robots/robot-thinking.png",
+  "./assets/robots/robot-celebrate.png",
+  "./assets/robots/robot-guide.png",
+  "./assets/robots/robot-progress.png"
 ];
 
 self.addEventListener("install", (event) => {

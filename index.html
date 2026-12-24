@@ -193,8 +193,25 @@
             <h2><span id="dashboardGreeting">Welcome back</span>, <span id="dashboardStudent">Learner</span> <span class="wave">✦</span></h2>
             <p class="dashboard-subtitle" data-i18n="dashboardSubtitle">A little progress each day adds up. Ready to keep learning?</p>
           </div>
-          <button class="btn-primary start-session-btn" data-view="tutor"><span class="plus">＋</span> <span data-i18n="startSession">Start new session</span></button>
+          <button class="btn-primary start-session-btn" data-view="tutor"><span class="plus">＋</span> <span id="dashboardStartActionLabel" data-i18n="startSession">Start new session</span></button>
         </div>
+
+        <aside class="first-course-guide" id="firstCourseGuide" aria-labelledby="firstCourseGuideHeading" hidden>
+          <div class="first-course-orbit" aria-hidden="true">
+            <img class="first-course-robot" src="./assets/robots/robot-thinking.png" alt="" loading="lazy" decoding="async" />
+          </div>
+          <div class="first-course-guide-copy">
+            <span class="eyebrow" data-i18n="yourLibrary">YOUR LIBRARY</span>
+            <h3 id="firstCourseGuideHeading" data-i18n="createCourseFirst">Add a course goal</h3>
+            <p data-i18n="emptyCourses">Add a course to start tracking progress.</p>
+            <ol class="first-course-steps">
+              <li><span aria-hidden="true">01</span><strong data-i18n="addCourse">Add a course</strong></li>
+              <li><span aria-hidden="true">02</span><strong data-i18n="startSession">Start a session</strong></li>
+              <li><span aria-hidden="true">03</span><strong data-i18n="conceptEvidence">Concept evidence</strong></li>
+            </ol>
+            <button class="first-course-planner-link" id="firstCoursePlannerBtn" type="button" data-i18n="onboardingSectionTitle">Optional onboarding &amp; weekly planner (skippable)</button>
+          </div>
+        </aside>
 
         <div class="stats-grid">
           <article class="stat-card">
@@ -557,6 +574,24 @@
       </div>
     </div>
   </div>
+
+  <aside class="learning-reward" id="learningReward" role="status" aria-live="polite" aria-atomic="true" hidden>
+    <div class="learning-reward-art" aria-hidden="true">
+      <img id="learningRewardRobot" src="./assets/robots/robot-celebrate.png" alt="" />
+    </div>
+    <div class="learning-reward-content">
+      <span class="learning-reward-title" id="learningRewardTitle"></span>
+      <strong class="learning-reward-xp" id="learningRewardXp" hidden></strong>
+      <span class="learning-reward-concept" id="learningRewardConcept"></span>
+      <span class="learning-reward-evidence" id="learningRewardEvidence"></span>
+      <span class="learning-reward-stage" id="learningRewardStage" hidden></span>
+      <div class="learning-reward-progress" role="progressbar" id="learningRewardProgress"
+        aria-valuemin="0" aria-valuemax="4" aria-valuenow="0">
+        <span id="learningRewardProgressBar"></span>
+      </div>
+    </div>
+    <button class="learning-reward-dismiss" id="learningRewardDismiss" type="button" aria-label="Dismiss" title="Dismiss">×</button>
+  </aside>
 
   <script src="./auralearn-prompt1.js"></script>
   <script src="./auralearn-v34-engine.js"></script>

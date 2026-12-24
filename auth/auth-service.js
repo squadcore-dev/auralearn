@@ -7,25 +7,38 @@ import {
   signOut as firebaseSignOut
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import { auth } from "../firebase.js";
-import { shouldUseGoogleRedirect, signInWithPreferredMethod } from "./sign-in-flow.mjs";
+import {
+  isMobileBrowser,
+  isSameAuthOrigin,
+  shouldUseGoogleRedirect,
+  signInWithPreferredMethod
+} from "./sign-in-flow.mjs";
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
 async function signInWithGoogle() {
+  const isMobile = isMobileBrowser({
+    userAgent: navigator.userAgent,
+    mobilePlatform: navigator.userAgentData?.mobile,
+    platform: navigator.platform,
+    maxTouchPoints: navigator.maxTouchPoints
+  });
+  const authDomain = window.AURALEARN_FIREBASE_CONFIG?.authDomain || "";
+  const sameAuthOrigin = isSameAuthOrigin(authDomain, window.location.hostname);
   try {
     await signInWithPreferredMethod({
       preferRedirect: shouldUseGoogleRedirect({
-        userAgent: navigator.userAgent,
-        mobilePlatform: navigator.userAgentData?.mobile,
-        platform: navigator.platform,
-        maxTouchPoints: navigator.maxTouchPoints
+        mobile: isMobile,
+        authDomain,
+        hostname: window.location.hostname
       }),
+      allowRedirectFallback: sameAuthOrigin,
       popupSignIn: () => signInWithPopup(auth, googleProvider),
       redirectSignIn: () => signInWithRedirect(auth, googleProvider)
     });
   } catch (error) {
-    console.error("AuraLearn Google popup sign-in failed:", error);
+    console.error("AuraLearn Google sign-in failed:", error);
     throw error;
   }
 }
