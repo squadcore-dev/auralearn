@@ -80,6 +80,9 @@
       }
     }
     if (accountChip) accountChip.hidden = false;
+    if (typeof window.auralearnSyncUnifiedProfile === "function") {
+      window.auralearnSyncUnifiedProfile();
+    }
   }
 
   function startRealtimeSync(uid) {
@@ -132,6 +135,8 @@
   function hidePrivateApp() {
     if (app) app.hidden = true;
     if (gate) gate.hidden = false;
+    document.body.classList.remove("mobile-app-active");
+    document.documentElement.classList.remove("mobile-app-active");
   }
 
   function clearPrivateSession() {
@@ -157,6 +162,8 @@
     if (testMode) {
       if (gate) gate.hidden = true;
       if (app) app.hidden = false;
+      document.body.classList.add("mobile-app-active");
+      document.documentElement.classList.add("mobile-app-active");
       loadAppScript();
       return;
     }
@@ -353,6 +360,8 @@
       showAccountProfile(user);
       if (app) app.hidden = false;
       if (gate) gate.hidden = true;
+      document.body.classList.add("mobile-app-active");
+      document.documentElement.classList.add("mobile-app-active");
       loadAppScript(user.uid);
     } catch (loadError) {
       clearPrivateSession();

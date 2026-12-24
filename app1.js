@@ -59,6 +59,24 @@ const CODE_TEMPLATES = {
 const STORAGE_KEY = "auralearn_v34_state";
 const TEST_MODE = new URL(window.location.href).searchParams.get("auratest") === "1";
 let realtimeStateApi = null;
+const updateMobileViewport = () => {
+  if (!window.matchMedia("(max-width: 640px)").matches) {
+    document.documentElement.style.removeProperty("--app-vh");
+    document.body.classList.remove("mobile-app-active");
+    document.documentElement.classList.remove("mobile-app-active");
+    return;
+  }
+  const appLayout = document.querySelector(".app-layout");
+  const mobileAppActive = Boolean(appLayout && !appLayout.hidden);
+  document.body.classList.toggle("mobile-app-active", mobileAppActive);
+  document.documentElement.classList.toggle("mobile-app-active", mobileAppActive);
+  const viewportHeight = window.visualViewport?.height || window.innerHeight;
+  document.documentElement.style.setProperty("--app-vh", `${Math.round(viewportHeight)}px`);
+};
+
+updateMobileViewport();
+window.addEventListener("resize", updateMobileViewport, { passive: true });
+window.visualViewport?.addEventListener("resize", updateMobileViewport, { passive: true });
 let realtimeChangeBuffer = null;
 let conflictMergeApi = null;
 let conflictDraftApi = null;
@@ -988,7 +1006,32 @@ function renderProgressSidebar() {
   }
 }
 
+function syncUnifiedProfileUi() {
+  const displayName = state.studentName && state.studentName !== "Learner"
+    ? state.studentName
+    : tr("learner");
+  const initial = Array.from(displayName.trim())[0]?.toLocaleUpperCase() || "A";
+
+  document.getElementById("sidebarProfileName") && (document.getElementById("sidebarProfileName").textContent = displayName);
+  document.getElementById("mobileProfileName") && (document.getElementById("mobileProfileName").textContent = displayName);
+  document.getElementById("authAccountName") && (document.getElementById("authAccountName").textContent = displayName);
+  document.getElementById("authAccountInitial") && (document.getElementById("authAccountInitial").textContent = initial);
+  document.getElementById("authAccountLabel") && (document.getElementById("authAccountLabel").textContent = displayName);
+
+  document.querySelectorAll(".profile-avatar").forEach((avatar) => {
+    avatar.textContent = initial;
+  });
+  document.querySelectorAll(".google-account-avatar").forEach((avatar) => {
+    avatar.textContent = initial;
+  });
+
+  window.auralearnUnifiedProfile = { name: displayName, initial };
+}
+
+window.auralearnSyncUnifiedProfile = syncUnifiedProfileUi;
+
 function renderDashboard() {
+  syncUnifiedProfileUi();
   const allConcepts = state.subjects.flatMap((subject) =>
     (subject.concepts || []).map((concept) => ({
       ...concept,
@@ -2022,6 +2065,28 @@ async function validateFileSignature(file, extension) {
   if (!valid) throw new Error(tr("fileTypeMismatch", { name: file.name }));
 }
 
+const chatPromptInput = document.getElementById("userPromptInput");
+if (chatPromptInput) {
+ const resizeChatPrompt = () => {
+   chatPromptInput.style.height = "auto";
+   chatPromptInput.style.height = `${Math.min(120, Math.max(48, chatPromptInput.scrollHeight))}px`;
+ };
+
+ chatPromptInput.addEventListener("input", resizeChatPrompt);
+ chatPromptInput.addEventListener("focus", () => {
+   document.body.classList.add("mobile-chat-keyboard");
+   window.setTimeout(() => {
+     updateMobileViewport();
+     const chatBox = document.getElementById("chatBox");
+     if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
+   }, 180);
+ });
+ chatPromptInput.addEventListener("blur", () => {
+   document.body.classList.remove("mobile-chat-keyboard");
+   window.setTimeout(updateMobileViewport, 180);
+ });
+}
+
 document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (isClearingChat) return;
@@ -2037,6 +2102,7 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
 
   const subj = getActiveSubject();
   input.value = "";
+  input.style.height = "";
   isAiThinking = true;
   renderChat();
 
