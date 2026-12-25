@@ -1595,6 +1595,9 @@ function requireAIText(text, provider) {
 }
 
 function extractProgressProposal(reply) {
+  if (typeof reply !== "string") {
+    return { text: "", proposal: null, invalid: true };
+  }
   const markerStart = reply.lastIndexOf("<AURA_PROGRESS>");
   if (markerStart < 0) return { text: reply, proposal: null, invalid: false };
   const markerEnd = reply.indexOf("</AURA_PROGRESS>", markerStart);
@@ -2103,6 +2106,12 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
   const subj = getActiveSubject();
   input.value = "";
   input.style.height = "";
+  const userTurnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  subj.messages.push({
+    id: userTurnId,
+    role: "user",
+    text
+  });
   isAiThinking = true;
   renderChat();
 
@@ -2111,14 +2120,11 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
 
   try {
     const attachments = await prepareChatAttachments(chatAttachments);
-    const userTurnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    subj.messages.push({
-      id: userTurnId,
-      role: "user",
-      text,
-      ...(attachments.names.length ? { attachments: attachments.names } : {}),
-      ...(attachments.context.length ? { attachmentContext: attachments.context } : {})
-    });
+    const userTurn = subj.messages.find((message) => message.id === userTurnId);
+    if (userTurn) {
+      if (attachments.names.length) userTurn.attachments = attachments.names;
+      if (attachments.context.length) userTurn.attachmentContext = attachments.context;
+    }
 
     const greetingOnly = attachments.items.length === 0 && isSimpleGreeting(text);
     const greetingReply = state.language === "ar"
@@ -2128,6 +2134,12 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
     const parsedReply = extractProgressProposal(reply);
     const providerSelectEl = document.getElementById("aiProviderSelect");
     const providerLabel = providerSelectEl?.options[providerSelectEl.selectedIndex]?.text || state.provider;
+    const responseText = String(parsedReply.text || "").trim();
+    if (!responseText) {
+      parsedReply.text = state.language === "ar"
+        ? "⚠️ لم يصل رد مقروء من الذكاء الاصطناعي. تحقق من مزود الذكاء الاصطناعي ومفتاح API، ثم حاول مرة أخرى."
+        : "⚠️ The AI provider returned no readable response. Check the provider and API key, then try again.";
+    }
 
     const aiMessage = {
       role: "ai",
