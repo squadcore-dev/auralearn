@@ -1927,15 +1927,53 @@ For an actual adaptive response, select an external provider and add its API key
     if (!apiKeys.gemini) throw new Error("Enter your Gemini API key in Settings.");
     const { buildGeminiRequestPayload, extractGeminiResponseText } =
       await import("./gemini-interactions.mjs");
-    const model = "gemini-helium";
-    const interactionPayload = buildGeminiRequestPayload({
-      model,
+    const models = ["gemini-helium", "gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash"];
+    let lastError = null;
+
+    for (const model of models) {
+      try {
+        const fallbackContents = history.map((message, index) => {
+          const parts = [{ text: message.content }];
+          if (index === history.length - 1 && mediaAttachments.length) {
+            for (const attachment of mediaAttachments) {
+              if (typeof attachment?.base64 === "string" && attachment.base64) {
+                parts.push({ inline_data: { mime_type: attachment.mimeType, data: attachment.base64 } });
+              }
+            }
+          }
+          return {
+            role: message.role === "assistant" ? "model" : "user",
+            parts
+          };
+        });
+        const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKeys.gemini)}`;
+        const fallbackResponse = await fetchWithTimeout(fallbackUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: sysPrompt ? { parts: [{ text: sysPrompt }] } : undefined,
+            contents: fallbackContents,
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 1200
+            }
+          })
+        }, 20000);
+        const fallbackData = await readAIResponse(fallbackResponse, "Gemini");
+        return requireAIText(extractGeminiResponseText(fallbackData), "Gemini");
+      } catch (error) {
+        lastError = error;
+      }
+    }
+
+    const interactionsPayload = buildGeminiRequestPayload({
+      model: "gemini-helium",
       systemInstruction: sysPrompt,
       history,
       mediaAttachments
     });
     try {
-      const r = await fetchWithTimeout(
+      const interactionsResponse = await fetchWithTimeout(
         "https://generativelanguage.googleapis.com/v1beta/interactions",
         {
           method: "POST",
@@ -1943,42 +1981,17 @@ For an actual adaptive response, select an external provider and add its API key
             "Content-Type": "application/json",
             "x-goog-api-key": apiKeys.gemini
           },
-          body: JSON.stringify(interactionPayload)
-        }
+          body: JSON.stringify(interactionsPayload)
+        },
+        30000
       );
-      const d = await readAIResponse(r, "Gemini");
-      return requireAIText(extractGeminiResponseText(d), "Gemini");
-    } catch (interactionsError) {
-      const fallbackContents = history.map((message, index) => {
-        const parts = [{ text: message.content }];
-        if (index === history.length - 1 && mediaAttachments.length) {
-          for (const attachment of mediaAttachments) {
-            if (typeof attachment?.base64 === "string" && attachment.base64) {
-              parts.push({ inline_data: { mime_type: attachment.mimeType, data: attachment.base64 } });
-            }
-          }
-        }
-        return {
-          role: message.role === "assistant" ? "model" : "user",
-          parts
-        };
-      });
-      const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKeys.gemini)}`;
-      const fallbackResponse = await fetchWithTimeout(fallbackUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: sysPrompt ? { parts: [{ text: sysPrompt }] } : undefined,
-          contents: fallbackContents
-        })
-      });
-      const fallbackData = await readAIResponse(fallbackResponse, "Gemini");
-      try {
-        return requireAIText(extractGeminiResponseText(fallbackData), "Gemini");
-      } catch (_) {
-        throw interactionsError;
-      }
+      const interactionsData = await readAIResponse(interactionsResponse, "Gemini");
+      return requireAIText(extractGeminiResponseText(interactionsData), "Gemini");
+    } catch (error) {
+      lastError = error;
     }
+
+    throw new Error(lastError?.message || "Gemini could not return a response. Check the API key and model access.");
   }
 
   if (provider === "claude") {
