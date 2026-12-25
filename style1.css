@@ -1726,6 +1726,9 @@ html[dir="rtl"] .evidence-level-path::before {
 
 .msg {
   width: fit-content;
+  flex: 0 0 auto;
+  height: auto;
+  max-height: none;
   max-width: min(80%, 52rem);
   padding: 0.95rem 1.15rem;
   border-radius: 20px;
@@ -1763,7 +1766,7 @@ html[dir="rtl"] .evidence-level-path::before {
 .msg.ai {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
+  overflow: visible;
   align-self: flex-end;
   border-end-end-radius: 7px;
   background:
