@@ -376,6 +376,7 @@ let isClearingChat = false;
 let chatAttachments = [];
 let learningRewardTimer = null;
 let activeChatRequestId = 0;
+const renderedChatMessageKeys = new Map();
 
 function saveState() {
   activeStudent = state.students.find((student) => student.id === state.activeStudentId) || activeStudent;
@@ -1390,50 +1391,97 @@ function renderChat() {
   if (sendBtn) sendBtn.disabled = chatLocked;
   if (!box) return;
 
-  box.innerHTML = "";
-  (subj.messages || []).forEach((m, idx) => {
-    const div = document.createElement("div");
-    div.className = `msg ${m.role}${idx === subj.messages.length - 1 ? " msg-enter" : ""}`;
-    div.innerHTML = `
-      <div class="msg-meta">
-        <span>${m.role === "user" ? tr("studentRole") : escapeHtml(m.provider)}</span>
-        ${m.role === "ai" ? `<button type="button" class="save-reply-btn" data-idx="${idx}">${tr("saveAsNote")}</button>` : ""}
-      </div>
-      <div>${escapeHtml(m.text)}</div>
-      ${Array.isArray(m.attachments) && m.attachments.length
-        ? `<small class="chat-message-attachments">${m.attachments.map((name) => escapeHtml(name)).join(", ")}</small>`
-        : ""}
-      ${m.progressProposal ? `
-        <div class="progress-suggestion">
-          <strong>${tr("progressProposal")}: ${escapeHtml(m.progressProposal.concept)}</strong>
-          <span>${escapeHtml(m.progressProposal.state)} · L${m.progressProposal.evidenceLevel}</span>
-          <small>${tr("independentEvidenceCount", { count: m.progressProposal.independentEvidenceCount ?? 0 })}</small>
-          <small>${escapeHtml(m.progressProposal.evidence)}</small>
-          <small>${escapeHtml(m.progressProposal.reason)}</small>
-          ${m.progressApplied
-            ? `<small>${tr("automaticProgressUpdate", {
-                xp: m.progressProposal.xpDelta ?? 0,
-                units: m.progressProposal.completedUnits == null ? tr("notTracked") : m.progressProposal.completedUnits,
-                level: tr(`aiLevel_${m.progressProposal.adaptiveLevel}`)
-              })}</small>`
-            : `<small class="progress-proposal-error">${tr("progressProposalUnreadable")}</small>`}
+  const visibleMessages = (Array.isArray(subj.messages) ? subj.messages : [])
+    .filter((m) => !(m.role === "ai" && !String(m.text || "").trim()))
+    .map((m, visibleIndex) => ({ message: m, visibleIndex }));
+  const subjectKey = String(subj.id || "chat");
+  const previousKeys = renderedChatMessageKeys.get(subjectKey) || null;
+  const existingNodes = new Map(
+    Array.from(box.querySelectorAll(":scope > .msg")).map((node) => [node.dataset.chatMessageKey, node])
+  );
+  const nextKeys = new Set();
+
+  visibleMessages.forEach(({ message: m, visibleIndex }) => {
+    const originalIndex = (subj.messages || []).indexOf(m);
+    const messageKey = m.id
+      ? `${subjectKey}:${m.id}`
+      : `${subjectKey}:legacy:${originalIndex}:${m.role}:${String(m.text || "").slice(0, 80)}`;
+    const fingerprint = JSON.stringify([
+      m.text,
+      m.provider,
+      m.attachments,
+      m.progressProposal,
+      m.progressProposalError
+    ]);
+    nextKeys.add(messageKey);
+
+    let div = existingNodes.get(messageKey);
+    const shouldAnimate = previousKeys !== null &&
+      !previousKeys.has(messageKey) &&
+      previousKeys.size > 0;
+
+    if (m.role === "ai" && !String(m.text || "").trim()) {
+      return;
+    }
+
+    if (!div) {
+      div = document.createElement("div");
+      div.dataset.chatMessageKey = messageKey;
+      div.className = `msg ${m.role}${shouldAnimate ? " msg-enter" : ""}`;
+      div.addEventListener("animationend", (event) => {
+        if (event.animationName === "chat-message-enter") {
+          div.classList.remove("msg-enter");
+        }
+      });
+    }
+
+    if (div.dataset.chatFingerprint !== fingerprint) {
+      div.className = `msg ${m.role}${div.classList.contains("msg-enter") ? " msg-enter" : ""}`;
+      div.innerHTML = `
+        <div class="msg-meta">
+          <span>${m.role === "user" ? tr("studentRole") : escapeHtml(m.provider)}</span>
+          ${m.role === "ai" ? `<button type="button" class="save-reply-btn" data-idx="${originalIndex}">${tr("saveAsNote")}</button>` : ""}
         </div>
-      ` : ""}
-      ${m.progressProposalError && !m.progressProposal
-        ? `<small class="progress-proposal-error">${tr("progressProposalUnreadable")}</small>`
-        : ""}
-    `;
-    box.appendChild(div);
+        <div>${escapeHtml(m.text)}</div>
+        ${Array.isArray(m.attachments) && m.attachments.length
+          ? `<small class="chat-message-attachments">${m.attachments.map((name) => escapeHtml(name)).join(", ")}</small>`
+          : ""}
+        ${m.progressProposal ? `
+          <div class="progress-suggestion">
+            <strong>${tr("progressProposal")}: ${escapeHtml(m.progressProposal.concept)}</strong>
+            <span>${escapeHtml(m.progressProposal.state)} · L${m.progressProposal.evidenceLevel}</span>
+            <small>${tr("independentEvidenceCount", { count: m.progressProposal.independentEvidenceCount ?? 0 })}</small>
+            <small>${escapeHtml(m.progressProposal.evidence)}</small>
+            <small>${escapeHtml(m.progressProposal.reason)}</small>
+            ${m.progressApplied
+              ? `<small>${tr("automaticProgressUpdate", {
+                  xp: m.progressProposal.xpDelta ?? 0,
+                  units: m.progressProposal.completedUnits == null ? tr("notTracked") : m.progressProposal.completedUnits,
+                  level: tr(`aiLevel_${m.progressProposal.adaptiveLevel}`)
+                })}</small>`
+              : `<small class="progress-proposal-error">${tr("progressProposalUnreadable")}</small>`}
+          </div>
+        ` : ""}
+        ${m.progressProposalError && !m.progressProposal
+          ? `<small class="progress-proposal-error">${tr("progressProposalUnreadable")}</small>`
+          : ""}
+      `;
+      div.dataset.chatFingerprint = fingerprint;
+    }
+
+    const positionNode = box.children[visibleIndex] || null;
+    if (positionNode !== div) {
+      box.insertBefore(div, positionNode);
+    }
   });
 
-  if (isAiThinking) {
-    const indicator = document.createElement("div");
-    indicator.className = "msg ai typing-indicator";
-    indicator.setAttribute("role", "status");
-    indicator.setAttribute("aria-label", tr("assistantThinking"));
-    indicator.innerHTML = "<span></span><span></span><span></span>";
-    box.appendChild(indicator);
-  }
+  Array.from(box.querySelectorAll(":scope > .msg")).forEach((node) => {
+    if (!nextKeys.has(node.dataset.chatMessageKey)) {
+      node.remove();
+    }
+  });
+
+  renderedChatMessageKeys.set(subjectKey, nextKeys);
 
   if (!subj.messages || !subj.messages.length) {
     const empty = document.createElement("p");
