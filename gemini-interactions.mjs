@@ -77,6 +77,7 @@ function extractGeminiResponseText(data) {
 
   const candidates = [];
   if (typeof data.output_text === "string") candidates.push(data.output_text);
+  if (typeof data.text === "string") candidates.push(data.text);
 
   if (Array.isArray(data.steps)) {
     for (const step of data.steps) {
@@ -90,6 +91,11 @@ function extractGeminiResponseText(data) {
       if (output && ["model_output", "text", "output_text"].includes(output.type)) {
         candidates.push(collectText(output));
       }
+    }
+  }
+  if (Array.isArray(data.candidates)) {
+    for (const candidate of data.candidates) {
+      candidates.push(collectText(candidate?.content));
     }
   }
 

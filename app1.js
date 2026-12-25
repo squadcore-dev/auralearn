@@ -1907,7 +1907,7 @@ For an actual adaptive response, select an external provider and add its API key
   const sysPrompt = taskConfig.systemInstruction || "";
   const history = options.isolatedContext
     ? [{ role: "user", content: userInput }]
-    : buildConversationHistory(subj, { role: "user", content: userInput });
+    : buildConversationHistory(subj);
 
   if (provider === "openai") {
     if (!apiKeys.openai) throw new Error("Enter your OpenAI API key in Settings.");
@@ -1927,26 +1927,58 @@ For an actual adaptive response, select an external provider and add its API key
     if (!apiKeys.gemini) throw new Error("Enter your Gemini API key in Settings.");
     const { buildGeminiRequestPayload, extractGeminiResponseText } =
       await import("./gemini-interactions.mjs");
+    const model = "gemini-helium";
     const interactionPayload = buildGeminiRequestPayload({
-      model: "gemini-3.5-flash-lite",
+      model,
       systemInstruction: sysPrompt,
       history,
       mediaAttachments
     });
-
-    const r = await fetchWithTimeout(
-      "https://generativelanguage.googleapis.com/v1beta/interactions",
-      {
+    try {
+      const r = await fetchWithTimeout(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKeys.gemini
+          },
+          body: JSON.stringify(interactionPayload)
+        }
+      );
+      const d = await readAIResponse(r, "Gemini");
+      return requireAIText(extractGeminiResponseText(d), "Gemini");
+    } catch (interactionsError) {
+      const fallbackContents = history.map((message, index) => {
+        const parts = [{ text: message.content }];
+        if (index === history.length - 1 && mediaAttachments.length) {
+          for (const attachment of mediaAttachments) {
+            if (typeof attachment?.base64 === "string" && attachment.base64) {
+              parts.push({ inline_data: { mime_type: attachment.mimeType, data: attachment.base64 } });
+            }
+          }
+        }
+        return {
+          role: message.role === "assistant" ? "model" : "user",
+          parts
+        };
+      });
+      const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKeys.gemini)}`;
+      const fallbackResponse = await fetchWithTimeout(fallbackUrl, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKeys.gemini
-        },
-        body: JSON.stringify(interactionPayload)
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: sysPrompt ? { parts: [{ text: sysPrompt }] } : undefined,
+          contents: fallbackContents
+        })
+      });
+      const fallbackData = await readAIResponse(fallbackResponse, "Gemini");
+      try {
+        return requireAIText(extractGeminiResponseText(fallbackData), "Gemini");
+      } catch (_) {
+        throw interactionsError;
       }
-    );
-    const d = await readAIResponse(r, "Gemini");
-    return requireAIText(extractGeminiResponseText(d), "Gemini");
+    }
   }
 
   if (provider === "claude") {
@@ -2181,8 +2213,12 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
       }
     }
     subj.messages.push(aiMessage);
+    saveState();
+    renderChat();
   } catch (err) {
     subj.messages.push({ role: "ai", provider: "AuraLearn System", text: `⚠️ ${err.message}` });
+    saveState();
+    renderChat();
   } finally {
     chatAttachments = [];
     const fileInput = document.getElementById("chatFileInput");
