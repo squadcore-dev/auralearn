@@ -2196,7 +2196,19 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
     const greetingReply = state.language === "ar"
       ? "أهلاً! شو بتحب تتعلّم أو تسأل عنه اليوم؟"
       : "Hi! What would you like to learn or ask about today?";
-    const reply = greetingOnly ? greetingReply : await callAI(text, attachments.items);
+    let watchdogTimer = null;
+    const reply = greetingOnly
+      ? greetingReply
+      : await Promise.race([
+          callAI(text, attachments.items),
+          new Promise((_, reject) => {
+            watchdogTimer = window.setTimeout(() => {
+              reject(new Error("AI response timed out. The provider did not answer in 30 seconds."));
+            }, 30000);
+          })
+        ]).finally(() => {
+          if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
+        });
     if (chatRequestId !== activeChatRequestId) return;
     const parsedReply = extractProgressProposal(reply);
     const providerSelectEl = document.getElementById("aiProviderSelect");
@@ -2253,6 +2265,12 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
   } catch (err) {
     if (chatRequestId !== activeChatRequestId) return;
     const errorText = String(err?.message || "The AI request failed.").trim();
+    const timedOut = /timed out/i.test(errorText);
+    if (timedOut) {
+      activeChatRequestId += 1;
+      isAiThinking = false;
+      if (btn) btn.disabled = false;
+    }
     subj.messages.push({
       role: "ai",
       provider: "AuraLearn System",
