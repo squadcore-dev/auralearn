@@ -1,4 +1,4 @@
-const CACHE_NAME = "auralearn-v34-cache-v27";
+const CACHE_NAME = "auralearn-v34-cache-v30";
 const FILES = [
   "./",
   "./index.html",

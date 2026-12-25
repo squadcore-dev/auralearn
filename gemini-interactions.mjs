@@ -45,8 +45,9 @@ function collectText(value) {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map(collectText).filter(Boolean).join("\n");
   if (!value || typeof value !== "object") return "";
-  if (value.type && !["text", "output_text", "model_output"].includes(value.type)) return "";
+  if (value.thought === true || value.type === "thought") return "";
   if (typeof value.text === "string") return value.text;
+  if (value.type && !["text", "output_text", "model_output"].includes(value.type)) return "";
   return ["content", "parts", "output"].map((key) => collectText(value[key])).filter(Boolean).join("\n");
 }
 
@@ -78,6 +79,8 @@ function extractGeminiResponseText(data) {
   const candidates = [];
   if (typeof data.output_text === "string") candidates.push(data.output_text);
   if (typeof data.text === "string") candidates.push(data.text);
+  candidates.push(collectText(data.response));
+  candidates.push(collectText(data.result));
 
   if (Array.isArray(data.steps)) {
     for (const step of data.steps) {
@@ -95,7 +98,18 @@ function extractGeminiResponseText(data) {
   }
   if (Array.isArray(data.candidates)) {
     for (const candidate of data.candidates) {
+      if (typeof candidate?.output_text === "string") candidates.push(candidate.output_text);
+      if (typeof candidate?.text === "string") candidates.push(candidate.text);
       candidates.push(collectText(candidate?.content));
+    }
+  }
+  for (const container of [data.response, data.result]) {
+    if (Array.isArray(container?.candidates)) {
+      for (const candidate of container.candidates) {
+        if (typeof candidate?.output_text === "string") candidates.push(candidate.output_text);
+        if (typeof candidate?.text === "string") candidates.push(candidate.text);
+        candidates.push(collectText(candidate?.content));
+      }
     }
   }
 
