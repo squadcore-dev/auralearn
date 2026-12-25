@@ -375,6 +375,7 @@ let isAiThinking = false;
 let isClearingChat = false;
 let chatAttachments = [];
 let learningRewardTimer = null;
+let activeChatRequestId = 0;
 
 function saveState() {
   activeStudent = state.students.find((student) => student.id === state.activeStudentId) || activeStudent;
@@ -1591,7 +1592,7 @@ function requireAIText(text, provider) {
   if (typeof text !== "string" || !text.trim()) {
     throw new Error(`${provider} returned an empty or unexpected response.`);
   }
-  return text;
+  return text.trim();
 }
 
 function extractProgressProposal(reply) {
@@ -1967,7 +1968,7 @@ ${usefulReply}`;
 
   if (provider === "gemini") {
     if (!apiKeys.gemini) throw new Error("Enter your Gemini API key in Settings.");
-    const { buildGeminiRequestPayload, extractGeminiResponseText } =
+    const { extractGeminiResponseText } =
       await import("./gemini-interactions.mjs");
     const models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.0-flash"];
     let lastError = null;
@@ -1979,7 +1980,7 @@ ${usefulReply}`;
           if (index === history.length - 1 && mediaAttachments.length) {
             for (const attachment of mediaAttachments) {
               if (typeof attachment?.base64 === "string" && attachment.base64) {
-                parts.push({ inline_data: { mime_type: attachment.mimeType, data: attachment.base64 } });
+                parts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.base64 } });
               }
             }
           }
@@ -2010,32 +2011,6 @@ ${usefulReply}`;
         lastError = error;
       }
     }
-
-    const interactionsPayload = buildGeminiRequestPayload({
-      model: "gemini-2.5-flash",
-      systemInstruction: sysPrompt,
-      history,
-      mediaAttachments
-    });
-    try {
-      const interactionsResponse = await fetchWithTimeout(
-        "https://generativelanguage.googleapis.com/v1beta/interactions",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKeys.gemini
-          },
-          body: JSON.stringify(interactionsPayload)
-        },
-        30000
-      );
-      const interactionsData = await readAIResponse(interactionsResponse, "Gemini");
-      return requireAIText(extractGeminiResponseText(interactionsData), "Gemini");
-    } catch (error) {
-      lastError = error;
-    }
-
     throw new Error(lastError?.message || "Gemini could not return a response. Check the API key and model access.");
   }
 
@@ -2196,6 +2171,7 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
   const subj = getActiveSubject();
   input.value = "";
   input.style.height = "";
+  const chatRequestId = ++activeChatRequestId;
   const userTurnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   subj.messages.push({
     id: userTurnId,
@@ -2221,6 +2197,7 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
       ? "أهلاً! شو بتحب تتعلّم أو تسأل عنه اليوم؟"
       : "Hi! What would you like to learn or ask about today?";
     const reply = greetingOnly ? greetingReply : await callAI(text, attachments.items);
+    if (chatRequestId !== activeChatRequestId) return;
     const parsedReply = extractProgressProposal(reply);
     const providerSelectEl = document.getElementById("aiProviderSelect");
     const providerLabel = providerSelectEl?.options[providerSelectEl.selectedIndex]?.text || state.provider;
@@ -2274,10 +2251,17 @@ document.getElementById("chatForm")?.addEventListener("submit", async (e) => {
     saveState();
     renderChat();
   } catch (err) {
-    subj.messages.push({ role: "ai", provider: "AuraLearn System", text: `⚠️ ${err.message}` });
+    if (chatRequestId !== activeChatRequestId) return;
+    const errorText = String(err?.message || "The AI request failed.").trim();
+    subj.messages.push({
+      role: "ai",
+      provider: "AuraLearn System",
+      text: `⚠️ ${errorText || "The AI request failed. Please try again."}`
+    });
     saveState();
     renderChat();
   } finally {
+    if (chatRequestId !== activeChatRequestId) return;
     chatAttachments = [];
     const fileInput = document.getElementById("chatFileInput");
     if (fileInput) fileInput.value = "";
@@ -2419,6 +2403,7 @@ if (deleteChatBtn) {
     const uid = getCurrentAuthUid();
     const sendButton = document.getElementById("sendPromptBtn");
     const wasSendDisabled = sendButton?.disabled || false;
+    activeChatRequestId += 1;
     isClearingChat = true;
     deleteChatBtn.disabled = true;
     if (sendButton) sendButton.disabled = true;
@@ -3750,54 +3735,6 @@ if (shareLearnerProfileCheck) {
 }
 if (shareWorkspaceContextCheck) {
   shareWorkspaceContextCheck.checked = state.contextSharing.shareWorkspaceContext !== false;
-}
-const testApiConnectionBtn = document.getElementById("testApiConnectionBtn");
-if (testApiConnectionBtn) {
-  testApiConnectionBtn.onclick = async () => {
-    const status = document.getElementById("apiConnectionStatus");
-    const key = document.getElementById("key-gemini")?.value.trim();
-    if (!key) {
-      if (status) status.textContent = "Enter a Gemini API key before testing.";
-      return;
-    }
-    testApiConnectionBtn.disabled = true;
-    if (status) status.textContent = "Testing Gemini connection...";
-    let extractText;
-    try {
-      ({ extractGeminiResponseText: extractText } = await import("./gemini-interactions.mjs"));
-    } catch (error) {
-      if (status) status.textContent = `Could not load Gemini response parser: ${error.message}`;
-      testApiConnectionBtn.disabled = false;
-      return;
-    }
-    const models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash"];
-    let lastError = "Gemini did not return a response.";
-    for (const model of models) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-        const response = await fetchWithTimeout(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": key
-          },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: "Reply with OK." }] }],
-            generationConfig: { temperature: 0, maxOutputTokens: 16 }
-          })
-        }, 20000);
-        const data = await readAIResponse(response, "Gemini");
-        const text = extractText(data);
-        if (status) status.textContent = `Gemini connection OK (${model})${text ? ": " + text.slice(0, 80) : ""}`;
-        testApiConnectionBtn.disabled = false;
-        return;
-      } catch (error) {
-        lastError = error?.message || lastError;
-      }
-    }
-    if (status) status.textContent = `Gemini connection failed: ${lastError}`;
-    testApiConnectionBtn.disabled = false;
-  };
 }
 if (saveApiKeysBtn) {
   saveApiKeysBtn.onclick = () => {
